@@ -27,6 +27,18 @@ class CustomerBilling extends Controller
             $store = DB::table('store')->where('store_meta_id', $storeMetaId)->first();
             $storeId = $store?->id;
 
+            // The same form submitted twice (double click / Enter held) must not create a
+            // second bill: the browser sends one token per form, and a token that already
+            // produced a bill just gets that bill back.
+            $requestToken = $request->input('request_token');
+            if ($requestToken && ($existingBillId = $this->rememberedBill('customer', $requestToken))) {
+                return response()->json([
+                    'status' => 200,
+                    'data' => 'Success',
+                    'bill_id' => $existingBillId
+                ], 200);
+            }
+
             // Generate invoice number: #INVS{store_id_padded}{YY}{MM}{sequence}
             $invoiceNo = $this->generateInvoiceNumber($storeId);
 
@@ -159,6 +171,7 @@ class CustomerBilling extends Controller
             }
     
             DB::commit();
+            $this->rememberBill('customer', $requestToken, (int) $insert_cb);
     
             return response()->json([
                 'status' => 200,
@@ -171,6 +184,25 @@ class CustomerBilling extends Controller
         }
     }
     
+    private function rememberedBill(string $kind, string $token)
+    {
+        try {
+            return \Illuminate\Support\Facades\Cache::store('file')->get("bill_token:{$kind}:{$token}");
+        } catch (\Throwable $e) {
+            return null; // never let the cache stop a bill from being created
+        }
+    }
+
+    private function rememberBill(string $kind, ?string $token, int $billId): void
+    {
+        if (!$token) return;
+        try {
+            \Illuminate\Support\Facades\Cache::store('file')->put("bill_token:{$kind}:{$token}", $billId, now()->addHours(6));
+        } catch (\Throwable $e) {
+            // ignore
+        }
+    }
+
     private function generateInvoiceNumber(int $storeId): string
     {
         $yy  = date('y');   // e.g. 26
@@ -179,8 +211,8 @@ class CustomerBilling extends Controller
 
         $count = DB::table('customer_billing')
             ->where('store_id', $storeId)
-            ->whereYear('billing_date', date('Y'))
-            ->whereMonth('billing_date', date('m'))
+            ->where('billing_date', '>=', now()->startOfMonth()->toDateString())
+            ->where('billing_date', '<', now()->startOfMonth()->addMonth()->toDateString())
             ->count();
 
         $sequence = str_pad($count + 1, 3, '0', STR_PAD_LEFT);  // e.g. 001
@@ -213,6 +245,32 @@ class CustomerBilling extends Controller
             if ($endDate) {
                 $query->where('billing_date', '<=', $endDate);
             }
+            // paged=1: the bills screen asks for one page at a time (newest first) plus the
+            // total and grand total, instead of downloading every bill ever made.
+            if ($request->query('paged')) {
+                if ($search) {
+                    $query->where(function ($q) use ($search) {
+                        $q->where('invoiceNo', 'like', '%' . $search . '%')
+                          ->orWhere('customer_phone', 'like', '%' . $search . '%')
+                          ->orWhere('customer_name', 'like', '%' . $search . '%');
+                    });
+                }
+                $perPage    = max(1, min(100, (int) ($limit ?: 10)));
+                $grandTotal = (float) (clone $query)->sum('total_amt');
+                $paginator  = $query->orderByDesc('id')->paginate($perPage, ['*'], 'page', max(1, (int) $page));
+
+                return response()->json([
+                    'status' => 200,
+                    'data'   => $paginator->items(),
+                    'meta'   => [
+                        'total'       => $paginator->total(),
+                        'page'        => $paginator->currentPage(),
+                        'pages'       => $paginator->lastPage(),
+                        'grand_total' => round($grandTotal, 2),
+                    ],
+                ], 200);
+            }
+
             if ($search) {
                 $query->where('invoiceNo', 'like', '%' . $search . '%');
             }

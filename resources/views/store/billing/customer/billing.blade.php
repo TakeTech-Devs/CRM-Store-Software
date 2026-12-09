@@ -325,6 +325,7 @@
         }
     });
 
+    // Find button: remember the date range and ask the server for page 1 of it.
     $(document).on('click', '#filterBilling', function () {
         let startDate = $('#start_date_input').val();
         let endDate = $('#end_date_input').val();
@@ -334,34 +335,16 @@
             return;
         }
 
-        let filterButton = $(this);
-        filterButton.prop('disabled', true).text('Filtering...');
-
-        $.ajax({
-            type: 'GET',
-            url: `/api/customer/billing/list?start_date=${startDate}&end_date=${endDate}`,
-            success: function (response) {
-                if (response.status === 200) {
-                    bill_list(response.data);
-                } else {
-                    showNoRecords();
-                }
-            },
-            error: function (xhr) {
-                if (xhr.status === 404) {
-                    showNoRecords();
-                } else {
-                    alert('Failed to fetch data. Please try again.');
-                }
-            },
-            complete: function () {
-                filterButton.prop('disabled', false).text('Find');
-            }
-        });
+        $(this).prop('disabled', true).text('Filtering...');
+        billFilter = { start: startDate, end: endDate };
+        loadBills(1);
     });
 
-    let allBills = [];       // everything the server returned for the chosen dates
-    let filteredBills = [];  // allBills narrowed by the search box; this is what gets paged and shown
+    let filteredBills = [];  // the rows of the page on screen — the server sends one page at a time
+    let billMeta = { total: 0, grand_total: 0 };
+    let billFilter = { start: '', end: '' };
+    let billSearchTimer = null;
+    let billRequest = null;
     const PAGE_SIZE = 10;
     let currentPage = 1;
 
@@ -383,7 +366,7 @@
     function renderPage(page) {
         currentPage = page;
         const start = (page - 1) * PAGE_SIZE;
-        const pageItems = filteredBills.slice(start, start + PAGE_SIZE);
+        const pageItems = filteredBills;
         const tbody = $('#purchase-entry-table tbody').empty();
 
         pageItems.forEach((brand, i) => {
@@ -410,72 +393,91 @@
         });
 
         renderPagination();
-        const showing = Math.min(start + PAGE_SIZE, filteredBills.length);
-        $('#billPaginationInfo').text(`Showing ${start + 1} to ${showing} of ${filteredBills.length} records`);
+        const showing = start + filteredBills.length;
+        $('#billPaginationInfo').text(`Showing ${start + 1} to ${showing} of ${billMeta.total} records`);
     }
 
+    // Compact pager: first, last and two pages either side of the current one, so thousands
+    // of bills never produce thousands of page links.
     function renderPagination() {
-        const totalPages = Math.ceil(filteredBills.length / PAGE_SIZE);
+        const totalPages = Math.ceil(billMeta.total / PAGE_SIZE);
         const $ul = $('.pagination').empty();
         if (totalPages <= 1) return;
 
-        $ul.append(`<li class="page-item ${currentPage === 1 ? 'disabled' : ''}">
-            <a class="page-link" href="#" data-page="${currentPage - 1}">&laquo;</a></li>`);
+        const link = (p, label, cls) => `<li class="page-item ${cls || ''}"><a class="page-link" href="#" data-page="${p}">${label}</a></li>`;
+        const gap = '<li class="page-item disabled"><span class="page-link">&hellip;</span></li>';
 
+        $ul.append(link(currentPage - 1, '&laquo;', currentPage === 1 ? 'disabled' : ''));
+
+        let last = 0;
         for (let p = 1; p <= totalPages; p++) {
-            $ul.append(`<li class="page-item ${p === currentPage ? 'active' : ''}">
-                <a class="page-link" href="#" data-page="${p}">${p}</a></li>`);
+            const show = p === 1 || p === totalPages || Math.abs(p - currentPage) <= 2;
+            if (!show) continue;
+            if (p - last > 1) $ul.append(gap);
+            $ul.append(link(p, p, p === currentPage ? 'active' : ''));
+            last = p;
         }
 
-        $ul.append(`<li class="page-item ${currentPage === totalPages ? 'disabled' : ''}">
-            <a class="page-link" href="#" data-page="${currentPage + 1}">&raquo;</a></li>`);
+        $ul.append(link(currentPage + 1, '&raquo;', currentPage === totalPages ? 'disabled' : ''));
     }
 
     $(document).on('click', '.pagination .page-link', function(e) {
         e.preventDefault();
         const page = parseInt($(this).data('page'));
-        if (page >= 1 && page <= Math.ceil(filteredBills.length / PAGE_SIZE)) {
-            renderPage(page);
+        if (page >= 1 && page <= Math.ceil(billMeta.total / PAGE_SIZE) && page !== currentPage) {
+            loadBills(page);
         }
     });
 
-    function bill_list(response) {
-        if (Array.isArray(response) && response.length > 0) {
-            allBills = response.slice().reverse();
-            applySearch();
-        } else {
-            allBills = [];
-            filteredBills = [];
-            showNoRecords();
-        }
-    }
-
-    // Matches bill number, customer phone or customer name across ALL loaded bills
-    // (not just the page on screen), then re-pages the matches.
-    function applySearch() {
-        const q = $('#searchBillingNumber').val().trim().toLowerCase();
-        filteredBills = !q ? allBills : allBills.filter(b =>
-            [b.invoiceNo, b.customer_phone, b.customer_name]
-                .some(v => String(v ?? '').toLowerCase().includes(q))
-        );
-
-        if (!filteredBills.length) {
-            showNoRecords();
-            return;
+    // One page of bills is fetched from the server at a time — search and the date filter run
+    // there too — so this screen stays fast however many bills the store has made.
+    function loadBills(page) {
+        page = page || 1;
+        const params = { paged: 1, page: page, limit: PAGE_SIZE, search: $('#searchBillingNumber').val().trim() };
+        if (billFilter.start && billFilter.end) {
+            params.start_date = billFilter.start;
+            params.end_date = billFilter.end;
         }
 
-        const grandTotal = filteredBills.reduce((s, b) => s + (parseFloat(b.total_amt) || 0), 0);
-        $('.grandTotalAmount').html(`<strong>Total Amount: ${grandTotal.toFixed(2)}/-</strong>`);
-        renderPage(1);
+        $('#loader').show();
+        if (billRequest) billRequest.abort(); // a newer search/page replaces one still in flight
+        billRequest = $.ajax({
+            type: 'GET',
+            url: '/api/customer/billing/list',
+            data: params,
+            success: function (res) {
+                const rows = (res && res.status === 200 && Array.isArray(res.data)) ? res.data : [];
+                billMeta = (res && res.meta) || { total: rows.length, grand_total: 0 };
+                if (!rows.length) {
+                    filteredBills = [];
+                    showNoRecords();
+                    return;
+                }
+                filteredBills = rows;
+                $('.grandTotalAmount').html(`<strong>Total Amount: ${Number(billMeta.grand_total || 0).toFixed(2)}/-</strong>`);
+                renderPage(page);
+            },
+            error: function (xhr, status) {
+                if (status === 'abort') return;
+                showNoRecords();
+                if (xhr.status !== 404) alert('Failed to fetch data. Please try again.');
+            },
+            complete: function (xhr, status) {
+                if (status === 'abort') return;
+                $('#loader').hide();
+                $('#filterBilling').prop('disabled', false).text('Find');
+            }
+        });
     }
-
-
 
     $(document).ready(function() {
         api_for_bill();
 
         // SEARCH FUNCTIONALITY
-        $('#searchBillingNumber').on('input', applySearch);
+        $('#searchBillingNumber').on('input', function () {
+            clearTimeout(billSearchTimer);
+            billSearchTimer = setTimeout(function () { loadBills(1); }, 300);
+        });
 
         let productList = {};
         let doctorList = {};
@@ -692,13 +694,7 @@
     });
 
     function api_for_bill() {
-        $('#loader').show();
-        ajaxGetData(`/api/customer/billing/list`, (response) => {
-            console.log(response);
-            
-            $('#loader').hide();
-            bill_list(response.data);
-        });
+        loadBills(currentPage);
     }
 
 

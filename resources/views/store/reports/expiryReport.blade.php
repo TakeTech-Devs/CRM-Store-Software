@@ -130,8 +130,21 @@
             pageSize: '#pageSizeSelect',
             filter: '#statusFilter',
             colspan: 3,
-            searchText: (el) => el?.product_name || '',
-            filterFn: (el, f) => f === 'all' || expiryInfo(el).status === f,
+            // Pages, search and the expiry filter are handled by the server (soonest expiry first).
+            remote: function (params, done) {
+                $('#loader').show();
+                $.ajax({
+                    url: '/api/expiry-report',
+                    method: 'GET',
+                    data: Object.assign({ paged: 1 }, params),
+                    success: function (res) { done({ rows: res.data || [], total: (res.meta && res.meta.total) || 0 }); },
+                    error: function () {
+                        done({ rows: [], total: 0 });
+                        $('#exp_list').html('<tr><td colspan="3" class="text-center text-danger">Could not load the report.</td></tr>');
+                    },
+                    complete: function () { $('#loader').hide(); }
+                });
+            },
             rowHtml: (el) => {
                 const info = expiryInfo(el);
                 return `<tr class="${info.cls}">
@@ -143,21 +156,7 @@
         });
 
         $(document).ready(function() {
-            $('#loader').show();
-            $.ajax({
-                url: '/api/expiry-report',
-                method: 'GET',
-                success: function(res) {
-                    $('#loader').hide();
-                    // Soonest expiry first, so the batches that need action are on page 1.
-                    const rows = (res.data || []).slice().sort((a, b) => new Date(a.exp_date) - new Date(b.exp_date));
-                    table.setData(rows);
-                },
-                error: function() {
-                    $('#loader').hide();
-                    $('#exp_list').html('<tr><td colspan="3" class="text-center text-danger">Could not load the report.</td></tr>');
-                }
-            });
+            table.reload();
         });
 
         document.getElementById("printButton").addEventListener("click", function() {
@@ -166,24 +165,27 @@
 
         // Prints whatever the search / filter currently shows (all pages, not just the visible one).
         function printExpiryReport() {
-            var printContent = '<table class="table text-dark border table-hover text-center"><thead><tr><th>Product Name</th><th>Product Qty</th><th>Expiring In</th></tr></thead><tbody>';
+            // Fetches the full list (for the current search / filter) from the server just for printing.
+            table.fetchAll(function (rows) {
+                var printContent = '<table class="table text-dark border table-hover text-center"><thead><tr><th>Product Name</th><th>Product Qty</th><th>Expiring In</th></tr></thead><tbody>';
 
-            table.getFiltered().forEach((element) => {
-                const info = expiryInfo(element);
-                printContent += `<tr class="${info.cls}"><td>${esc(element?.product_name)}</td><td>${esc(element?.qty)}</td><td>${info.label}</td></tr>`;
+                rows.forEach((element) => {
+                    const info = expiryInfo(element);
+                    printContent += `<tr class="${info.cls}"><td>${esc(element?.product_name)}</td><td>${esc(element?.qty)}</td><td>${info.label}</td></tr>`;
+                });
+
+                printContent += '</tbody></table>';
+
+                var printWindow = window.open('', '', 'height=800, width=1200');
+                printWindow.document.write('<html><head><title>Expiry Report</title>');
+                printWindow.document.write('<style>body {font-family: Arial, sans-serif;} table {width: 100%; border-collapse: collapse;} th, td {padding: 10px; border: 1px solid #ddd;} th {background-color: #f2f2f2;} .text-danger {color: #dc3545;} .text-warning {color: #ffc107;} .text-success {color: #28a745;} </style>');
+                printWindow.document.write('</head><body>');
+                printWindow.document.write('<h2>Expiry Report</h2>');
+                printWindow.document.write(printContent);
+                printWindow.document.write('</body></html>');
+                printWindow.document.close();
+                printWindow.print();
             });
-
-            printContent += '</tbody></table>';
-
-            var printWindow = window.open('', '', 'height=800, width=1200');
-            printWindow.document.write('<html><head><title>Expiry Report</title>');
-            printWindow.document.write('<style>body {font-family: Arial, sans-serif;} table {width: 100%; border-collapse: collapse;} th, td {padding: 10px; border: 1px solid #ddd;} th {background-color: #f2f2f2;} .text-danger {color: #dc3545;} .text-warning {color: #ffc107;} .text-success {color: #28a745;} </style>');
-            printWindow.document.write('</head><body>');
-            printWindow.document.write('<h2>Expiry Report</h2>');
-            printWindow.document.write(printContent);
-            printWindow.document.write('</body></html>');
-            printWindow.document.close();
-            printWindow.print();
         }
 
     </script>

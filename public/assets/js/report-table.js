@@ -16,6 +16,18 @@
  *   });
  *   table.setData(rows);          // (re)load data and render page 1
  *   table.getFiltered();          // rows after search + filter (used for printing)
+ *   table.fetchAll(cb);           // cb(rows after search + filter) — works in both modes; use for printing
+ *
+ * Server mode (for lists that can run to thousands of rows): pass `remote` instead of calling
+ * setData. The table then asks the server for one page at a time, and search / filter / page size
+ * run on the server too.
+ *
+ *   remote: function (params, done) {      // params: { page, per_page, search, filter }
+ *       $.get('/api/…', { paged: 1, ...params }, function (res) {
+ *           done({ rows: res.data, total: res.meta.total });   // per_page 0 = "everything"
+ *       });
+ *   }
+ *   table.reload();                        // fetch page 1 again (e.g. after first load)
  *
  * The pager shows at most ~11 buttons (first, last, current ±2, ellipses, prev/next),
  * so it stays short however many pages there are.
@@ -54,6 +66,10 @@
         var all = [];
         var filtered = [];
         var page = 1;
+        var remote = typeof opts.remote === 'function';
+        var remoteTotal = 0;
+        var requestId = 0;
+        var searchTimer = null;
 
         function pageSize() {
             return $size ? (parseInt($size.val(), 10) || 25) : 25;
@@ -69,12 +85,33 @@
             });
         }
 
+        function params(p, perPage) {
+            return {
+                page: p,
+                per_page: perPage,
+                search: $search ? $.trim($search.val()) : '',
+                filter: $filter ? $filter.val() : ''
+            };
+        }
+
+        function loadRemote(p) {
+            var mine = ++requestId; // a slower, older response must not overwrite a newer one
+            opts.remote(params(p, pageSize()), function (res) {
+                if (mine !== requestId) return;
+                page = p;
+                filtered = (res && res.rows) || [];
+                remoteTotal = (res && res.total) || 0;
+                render();
+            });
+        }
+
         function render() {
             var size = pageSize();
-            var totalPages = Math.max(1, Math.ceil(filtered.length / size));
-            if (page > totalPages) page = totalPages;
+            var count = remote ? remoteTotal : filtered.length;
+            var totalPages = Math.max(1, Math.ceil(count / size));
+            if (!remote && page > totalPages) page = totalPages;
             var start = (page - 1) * size;
-            var slice = filtered.slice(start, start + size);
+            var slice = remote ? filtered : filtered.slice(start, start + size);
 
             if (!slice.length) {
                 $tbody.html('<tr><td colspan="' + opts.colspan + '" class="text-center">No Data Available</td></tr>');
@@ -83,9 +120,9 @@
             }
 
             if ($info) {
-                $info.text(filtered.length
-                    ? 'Showing ' + (start + 1) + ' to ' + (start + slice.length) + ' of ' + filtered.length +
-                      (filtered.length !== all.length ? ' (filtered from ' + all.length + ')' : '')
+                $info.text(count
+                    ? 'Showing ' + (start + 1) + ' to ' + (start + slice.length) + ' of ' + count +
+                      (!remote && filtered.length !== all.length ? ' (filtered from ' + all.length + ')' : '')
                     : 'No records');
             }
 
@@ -106,6 +143,7 @@
         }
 
         function refresh() {
+            if (remote) { loadRemote(1); return; }
             applyFilters();
             page = 1;
             render();
@@ -114,18 +152,30 @@
         $pager.on('click', 'a.page-link', function (e) {
             e.preventDefault();
             var p = parseInt($(this).data('page'), 10);
-            if (!isNaN(p) && p >= 1) {
-                page = p;
-                render();
+            if (isNaN(p) || p < 1) return;
+            if (remote) {
+                if (p <= Math.ceil(remoteTotal / pageSize())) loadRemote(p);
+                return;
             }
+            page = p;
+            render();
         });
-        if ($search) $search.on('input', refresh);
+        if ($search) $search.on('input', function () {
+            if (!remote) { refresh(); return; }
+            clearTimeout(searchTimer);               // wait for a pause in typing before asking the server
+            searchTimer = setTimeout(refresh, 300);
+        });
         if ($size) $size.on('change', refresh);
         if ($filter) $filter.on('change', refresh);
 
         return {
             setData: function (rows) { all = rows || []; refresh(); },
+            reload: refresh,
             getFiltered: function () { return filtered; },
+            fetchAll: function (cb) {
+                if (!remote) { cb(filtered); return; }
+                opts.remote(params(1, 0), function (res) { cb((res && res.rows) || []); });
+            },
             escapeHtml: escapeHtml
         };
     }

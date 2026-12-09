@@ -37,8 +37,8 @@
 
     <div id="printArea">
         <!-- Summary Cards -->
-        <div class="row mb-4">
-            <div class="col-md-3">
+        <div class="row mb-3">
+            <div class="col-md-4">
                 <div class="card text-white bg-primary">
                     <div class="card-body text-center">
                         <h6 class="card-title">Total Sales</h6>
@@ -46,7 +46,25 @@
                     </div>
                 </div>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-4">
+                <div class="card text-white bg-danger">
+                    <div class="card-body text-center">
+                        <h6 class="card-title">Returns (Credit Notes)</h6>
+                        <h4 id="totalReturns">0.00</h4>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card text-white bg-dark">
+                    <div class="card-body text-center">
+                        <h6 class="card-title">Net Sales</h6>
+                        <h4 id="netSalesAmount">0.00</h4>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="row mb-1">
+            <div class="col-md-4">
                 <div class="card text-white bg-success">
                     <div class="card-body text-center">
                         <h6 class="card-title">Cash Payments</h6>
@@ -54,7 +72,7 @@
                     </div>
                 </div>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-4">
                 <div class="card text-white bg-warning">
                     <div class="card-body text-center">
                         <h6 class="card-title">Card Payments</h6>
@@ -62,7 +80,7 @@
                     </div>
                 </div>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-4">
                 <div class="card text-white bg-info">
                     <div class="card-body text-center">
                         <h6 class="card-title">Online Payments</h6>
@@ -71,6 +89,10 @@
                 </div>
             </div>
         </div>
+        <p class="text-muted small mb-4">
+            Total Sales is the value of all bills. Net Sales = Total Sales minus returns made in the period.
+            Cash / Card / Online show the money actually collected — the part of a bill paid with a credit note is not included.
+        </p>
 
         <!-- Transactions Table -->
         <div class="table-responsive">
@@ -85,10 +107,13 @@
                         <th>Phone</th>
                         <th>Payment Type</th>
                         <th>Amount (₹)</th>
+                        <th>Credit Note</th>
+                        <th>Returned (₹)</th>
+                        <th>Net (₹)</th>
                     </tr>
                 </thead>
                 <tbody id="transactionBody">
-                    <tr><td colspan="8" class="text-center text-muted">Loading...</td></tr>
+                    <tr><td colspan="11" class="text-center text-muted">Loading...</td></tr>
                 </tbody>
             </table>
         </div>
@@ -102,6 +127,8 @@
             $('#end_date').val($(this).val());
         }
     });
+
+    const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
     function fetchReport(startDate, endDate) {
         let url = '/api/cumulative-report';
@@ -117,41 +144,75 @@
                     let data = response.data;
 
                     $('#totalSalesAmount').text(data.total_sales_amount.toFixed(2));
+                    $('#totalReturns').text(data.total_returns.toFixed(2));
+                    $('#netSalesAmount').text(data.net_sales_amount.toFixed(2));
                     $('#cashPayments').text(data.cash_payments.toFixed(2));
                     $('#cardPayments').text(data.card_payments.toFixed(2));
                     $('#onlinePayments').text(data.online_payments.toFixed(2));
 
                     $('#transactionBody').empty();
                     if (data.transactions.length === 0) {
-                        $('#transactionBody').append('<tr><td colspan="8" class="text-center">No records found</td></tr>');
+                        $('#transactionBody').append('<tr><td colspan="11" class="text-center">No records found</td></tr>');
                         return;
                     }
                     data.transactions.forEach((t, i) => {
+                        const isReturn = t.type === 'Return';
+                        const badge = isReturn ? 'danger' : (t.type === 'Customer' ? 'primary' : 'secondary');
+                        const returned = Number(t.returned_amt || 0);
+
+                        // Credit notes shown against their bill: returns made on it, and a credit note used to pay it.
+                        let notes = [];
+                        if (isReturn) {
+                            notes.push('Against bill <b>' + esc(t.against_invoice || '-') + '</b>');
+                        } else {
+                            (t.credit_notes || []).forEach(cn => {
+                                notes.push('Return: <b>' + esc(cn.credit_note_no) + '</b> (-₹' + Number(cn.amount).toFixed(2) + ')');
+                            });
+                            if (t.credit_note_applied) {
+                                notes.push('Used: <b>' + esc(t.credit_note_applied) + '</b> (₹' + Number(t.credit_applied_amt || 0).toFixed(2) + ')');
+                            }
+                        }
+
                         $('#transactionBody').append(`
-                            <tr>
+                            <tr class="${isReturn ? 'table-danger' : ''}">
                                 <td>${i + 1}</td>
-                                <td>${t.date}</td>
-                                <td>${t.invoiceNo}</td>
-                                <td><span class="badge badge-${t.type === 'Customer' ? 'primary' : 'secondary'}">${t.type}</span></td>
-                                <td>${t.name || '-'}</td>
-                                <td>${t.phone || '-'}</td>
-                                <td>${t.payment_type}</td>
-                                <td>${t.sales_amount.toFixed(2)}</td>
+                                <td>${esc(t.date)}</td>
+                                <td>${esc(t.invoiceNo)}</td>
+                                <td><span class="badge badge-${badge}">${esc(t.type)}</span></td>
+                                <td>${esc(t.name || '-')}</td>
+                                <td>${esc(t.phone || '-')}</td>
+                                <td>${esc(t.payment_type)}</td>
+                                <td>${isReturn ? '-' : t.sales_amount.toFixed(2)}</td>
+                                <td class="text-left small">${notes.length ? notes.join('<br>') : '-'}</td>
+                                <td class="text-danger">${returned ? '-' + returned.toFixed(2) : '-'}</td>
+                                <td><b>${Number(t.net_amt).toFixed(2)}</b></td>
                             </tr>
                         `);
                     });
                 } else {
-                    $('#transactionBody').html('<tr><td colspan="8" class="text-center">No data found.</td></tr>');
+                    $('#transactionBody').html('<tr><td colspan="11" class="text-center">No data found.</td></tr>');
                 }
             },
             error: function () {
-                $('#transactionBody').html('<tr><td colspan="8" class="text-center text-danger">Failed to load report.</td></tr>');
+                $('#transactionBody').html('<tr><td colspan="11" class="text-center text-danger">Failed to load report.</td></tr>');
             }
         });
     }
 
+        // Default range: first of this month to today (local date, YYYY-MM-DD).
+        function localDate(d) {
+            return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        }
+        function setDefaultRange() {
+            const now = new Date();
+            $('#start_date').val(localDate(new Date(now.getFullYear(), now.getMonth(), 1)));
+            $('#end_date').val(localDate(now));
+        }
+
+    // Opens on the current month (not every bill ever made); pick other dates and press Find for a different range.
     $(document).ready(function () {
-        fetchReport(null, null);
+        setDefaultRange();
+        fetchReport($('#start_date').val(), $('#end_date').val());
 
         $('#filterReport').on('click', function () {
             let start = $('#start_date').val();
@@ -163,10 +224,10 @@
             fetchReport(start, end);
         });
 
+        // "Clear" goes back to the current month.
         $('#clearFilter').on('click', function () {
-            $('#start_date').val('');
-            $('#end_date').val('');
-            fetchReport(null, null);
+            setDefaultRange();
+            fetchReport($('#start_date').val(), $('#end_date').val());
         });
 
         $('#printButton').on('click', function () {

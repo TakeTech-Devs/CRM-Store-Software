@@ -183,24 +183,26 @@
         search: '#reportSearch',
         pageSize: '#pageSizeSelect',
         colspan: 10,
-        searchText: (el) => [el?.product_name, el?.brand_name, el?.category_name, el?.sub_category_name, el?.hsn_code].join(' '),
+        // Pages, search and row count are handled by the server, so thousands of batches never reach the browser at once.
+        remote: function (params, done) {
+            $('#loader').show();
+            $.ajax({
+                url: '/api/stock-report',
+                method: 'GET',
+                data: Object.assign({ paged: 1 }, params),
+                success: function (res) { done({ rows: res.data || [], total: (res.meta && res.meta.total) || 0 }); },
+                error: function (xhr, status, error) {
+                    done({ rows: [], total: 0 });
+                    $('#stock_list').html(`<tr><td colspan="10" class="text-center text-danger">Error loading data: ${esc(error)}</td></tr>`);
+                },
+                complete: function () { $('#loader').hide(); }
+            });
+        },
         rowHtml: (el) => `<tr class="${stockRowClass(el)}">${stockCells(el)}</tr>`
     });
 
     $(document).ready(function() {
-        $('#loader').show();
-        $.ajax({
-            url: '/api/stock-report',
-            method: 'GET',
-            success: function(res) {
-                $('#loader').hide();
-                table.setData(res.data || []);
-            },
-            error: function(xhr, status, error) {
-                $('#loader').hide();
-                $('#stock_list').html(`<tr><td colspan="10" class="text-center text-danger">Error loading data: ${esc(error)}</td></tr>`);
-            }
-        });
+        table.reload();
     });
 
     document.getElementById("printButton").addEventListener("click", function() {
@@ -211,21 +213,24 @@
     function printStockReport() {
         var printContent = '<table class="table text-dark border table-hover text-center"><thead><tr><th>Product Name</th><th>Brand</th><th>Category</th><th>Sub Category</th><th>Pack</th><th>Price</th><th>Quantity</th><th>Expiry Date</th><th>HSN Code</th><th>GST %</th></tr></thead><tbody>';
 
-        table.getFiltered().forEach((element) => {
-            printContent += `<tr class="${stockRowClass(element)}">${stockCells(element)}</tr>`;
+        // Fetches the full list (for the current search) from the server just for printing.
+        table.fetchAll(function (rows) {
+            rows.forEach((element) => {
+                printContent += `<tr class="${stockRowClass(element)}">${stockCells(element)}</tr>`;
+            });
+
+            printContent += '</tbody></table>';
+
+            var printWindow = window.open('', '', 'height=800, width=1400');
+            printWindow.document.write('<html><head><title>Stock Report</title>');
+            printWindow.document.write('<style>body {font-family: Arial, sans-serif;} table {width: 100%; border-collapse: collapse;} th, td {padding: 8px; border: 1px solid #ddd; font-size: 12px;} th {background-color: #f2f2f2;} .text-danger {color: #dc3545;} .text-warning {color: #ffc107;} .text-success {color: #28a745;} </style>');
+            printWindow.document.write('</head><body>');
+            printWindow.document.write('<h2>Stock Report</h2>');
+            printWindow.document.write(printContent);
+            printWindow.document.write('</body></html>');
+            printWindow.document.close();
+            printWindow.print();
         });
-
-        printContent += '</tbody></table>';
-
-        var printWindow = window.open('', '', 'height=800, width=1400');
-        printWindow.document.write('<html><head><title>Stock Report</title>');
-        printWindow.document.write('<style>body {font-family: Arial, sans-serif;} table {width: 100%; border-collapse: collapse;} th, td {padding: 8px; border: 1px solid #ddd; font-size: 12px;} th {background-color: #f2f2f2;} .text-danger {color: #dc3545;} .text-warning {color: #ffc107;} .text-success {color: #28a745;} </style>');
-        printWindow.document.write('</head><body>');
-        printWindow.document.write('<h2>Stock Report</h2>');
-        printWindow.document.write(printContent);
-        printWindow.document.write('</body></html>');
-        printWindow.document.close();
-        printWindow.print();
     }
 
 </script>

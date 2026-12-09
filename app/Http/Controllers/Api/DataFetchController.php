@@ -523,11 +523,12 @@ class DataFetchController extends Controller
 
         $rows = $query->get();
 
-        foreach ($rows as $row) {
-            DB::table($table)->updateOrInsert(
-                ['id' => $row->id],
-                $this->onlyExistingColumns($table, (array) $row)
-            );
+        // Written in batches of 500 (one INSERT ... ON DUPLICATE KEY UPDATE per batch) instead of
+        // two queries per row, so the first Sync In of a big catalogue takes seconds, not minutes.
+        foreach ($rows->chunk(500) as $chunk) {
+            $payload = $chunk->map(fn ($row) => $this->onlyExistingColumns($table, (array) $row))->values()->all();
+            $updateColumns = array_values(array_diff(array_keys($payload[0]), ['id']));
+            DB::table($table)->upsert($payload, ['id'], $updateColumns);
         }
 
         return $rows->count();

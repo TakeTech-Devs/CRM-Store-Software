@@ -297,15 +297,11 @@ $(document).ready(function () {
     $.get('/api/monthly-earnings',r => $('#monthlyEarnings').text(r.status==='success' ? fmt(r.data) : '–'));
     $.get('/api/zero-stock-medicine', r => $('#zeroStockMedicine').text(r.status==='success' ? r.data.count : '–'));
 
-    $.get('/api/expiry-report', function (r) {
+    // Counts only — the server works them out, so the dashboard never downloads the whole stock list.
+    $.get('/api/expiry-report', { summary: 1 }, function (r) {
         if (r.status !== 200) { $('#expiredMedicines').text('–'); $('#expiringSoon').text('–'); return; }
-        const today = new Date(); today.setHours(0,0,0,0);
-        const soon  = new Date(today); soon.setDate(today.getDate() + 30);
-        let expired = 0, expiring = 0;
-        (r.data || []).forEach(item => {
-            const d = new Date(item.exp_date);
-            if (d < today) expired++; else if (d <= soon) expiring++;
-        });
+        const expired  = (r.summary && r.summary.expired)  || 0;
+        const expiring = (r.summary && r.summary.expiring) || 0;
         $('#expiredMedicines').text(expired);
         $('#expiringSoon').text(expiring);
 
@@ -326,7 +322,8 @@ $(document).ready(function () {
     }
 
     // Recent bills
-    $.get('/api/cumulative-report', function (r) {
+    // Only the 5 newest bills are needed here, so ask for just those.
+    $.get('/api/cumulative-report', { limit: 5 }, function (r) {
         const bills = r?.data?.transactions || [];
         if (!bills.length) {
             $('#recentBills').html('<tr><td colspan="7" class="text-center text-muted py-3" style="font-size:.8rem">No recent bills.</td></tr>');

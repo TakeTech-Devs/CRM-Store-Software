@@ -116,11 +116,15 @@ $(document).ready(function () {
         });
     }
 
-    function loadProductOptions(callback) {
-        if (productOptions.length > 0) { callback(productOptions); return; }
-        $.get('/api/billing/product-options', function (res) {
-            productOptions = (res.data || []).filter(o => o.type === 'regular');
-            callback(productOptions);
+    // Stock is fetched one brand at a time. Called with just a callback (the initial "open the
+    // page" step) it fetches nothing — rows ask for their brand's stock when a brand is chosen.
+    let productOptionsByBrand = {};
+    function loadProductOptions(brandId, callback) {
+        if (typeof brandId === 'function') { brandId(); return; }
+        if (productOptionsByBrand[brandId]) { callback(productOptionsByBrand[brandId]); return; }
+        $.get('/api/billing/product-options', { brand_id: brandId }, function (res) {
+            productOptionsByBrand[brandId] = (res.data || []).filter(o => o.type === 'regular');
+            callback(productOptionsByBrand[brandId]);
         });
     }
 
@@ -186,7 +190,7 @@ $(document).ready(function () {
     }
 
     function loadProductsForBrand(id, brandId) {
-        loadProductOptions(function (options) {
+        loadProductOptions(brandId, function (options) {
             const sel = $(`#product_select_${id}`);
             sel.empty().append('<option value="">-- Select Product --</option>');
             const seen = new Set();
@@ -210,7 +214,7 @@ $(document).ready(function () {
     }
 
     function loadPacksForProduct(id, productId, brandId) {
-        loadProductOptions(function (options) {
+        loadProductOptions(brandId, function (options) {
             const sel = $(`#pack_select_${id}`);
             sel.empty().append('<option value="">-- Select Pack --</option>');
             const seen = new Set();
@@ -234,7 +238,7 @@ $(document).ready(function () {
     }
 
     function loadPricesForPack(id, productId, packId, brandId) {
-        loadProductOptions(function (options) {
+        loadProductOptions(brandId, function (options) {
             const sel = $(`#price_select_${id}`);
             sel.empty().append('<option value="">-- Select Price --</option>');
             // Batches (purchase_request rows) sharing the same price are merged into

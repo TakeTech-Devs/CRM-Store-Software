@@ -45,6 +45,18 @@
                 </div>
                 
                 <div class="col-md-2">
+                    <div class="form-group">
+                        <label for="start_date">Start Date</label>
+                        <input type="date" class="form-control" id="start_date">
+                    </div>
+                </div>
+                <div class="col-md-2">
+                    <div class="form-group">
+                        <label for="end_date">End Date</label>
+                        <input type="date" class="form-control" id="end_date">
+                    </div>
+                </div>
+                <div class="col-md-2">
                     <button type="button" id="generateReport" class="btn btn-sm btn-success">Generate Report</button>
                 </div>
             </form>
@@ -119,6 +131,22 @@
         let currentPage = 1;
         const recordsPerPage = 15;
 
+        // Default range: first of this month to today (local date, YYYY-MM-DD).
+        function localDate(d) {
+            return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        }
+        function setDefaultRange() {
+            const now = new Date();
+            $('#start_date').val(localDate(new Date(now.getFullYear(), now.getMonth(), 1)));
+            $('#end_date').val(localDate(now));
+        }
+
+        setDefaultRange();
+        $('#start_date').on('change', function () {
+            $('#end_date').attr('min', $(this).val());
+            if ($('#end_date').val() && $('#end_date').val() < $(this).val()) $('#end_date').val($(this).val());
+        });
+
         $.ajax({
             url: "{{ url('/api/doctor') }}",
             method: 'GET',
@@ -147,7 +175,7 @@
             $.ajax({
                 url: "{{ route('doctor.report') }}",
                 method: 'GET',
-                data: { doctor_name: doctorId },
+                data: { doctor_name: doctorId, start_date: $('#start_date').val(), end_date: $('#end_date').val() },
                 success: function (response) {
                     renderDoctorSummaryCards(response.summary);
                     renderDoctorTrendChart(response.trend);
@@ -202,12 +230,16 @@
             const totalPages = Math.ceil(allData.length / recordsPerPage);
             let paginationControls = '';
 
+            let last = 0;
             for (let i = 1; i <= totalPages; i++) {
+                if (!(i === 1 || i === totalPages || Math.abs(i - currentPage) <= 2)) continue;
+                if (i - last > 1) paginationControls += '<li class="page-item disabled"><span class="page-link">&hellip;</span></li>';
                 paginationControls += `
                     <li class="page-item ${currentPage === i ? 'active' : ''}">
                         <a class="page-link" href="#" data-page="${i}">${i}</a>
                     </li>
                 `;
+                last = i;
             }
 
             $('#paginationControls').html(paginationControls);
@@ -250,6 +282,7 @@
                 <div style="text-align: center; margin-bottom: 20px;">
                     <h2>Doctor Wise Sales Report</h2>
                     <h4>${doctorName} - ID: ${doctorId}</h4>
+                    <div>${$('#start_date').val()} to ${$('#end_date').val()}</div>
                 </div>
                 <table class="table text-dark border table-hover text-center">
                     <thead class="sticky-top bg-light">

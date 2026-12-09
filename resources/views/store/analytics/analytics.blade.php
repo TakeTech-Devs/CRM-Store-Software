@@ -63,7 +63,7 @@
     </div>
     <div class="col-md-4 mb-3">
         <div class="chart-card">
-            <h6><i class="fa fa-credit-card mr-1 text-warning"></i> Payment Type Breakdown</h6>
+            <h6><i class="fa fa-credit-card mr-1 text-warning"></i> Payment Type Breakdown (Last 6 Months)</h6>
             <canvas id="paymentChart" height="160"></canvas>
             <div id="paymentLegend" class="mt-2" style="font-size:.75rem;"></div>
         </div>
@@ -74,7 +74,7 @@
 <div class="row mb-4">
     <div class="col-md-6 mb-3">
         <div class="chart-card">
-            <h6><i class="fa fa-trophy mr-1 text-warning"></i> Top 5 Products by Quantity Sold</h6>
+            <h6><i class="fa fa-trophy mr-1 text-warning"></i> Top 5 Products by Quantity Sold (Last 6 Months)</h6>
             <div id="topProductsBars">
                 <div class="text-center text-muted py-3" style="font-size:.8rem;"><i class="fa fa-spinner fa-spin"></i> Loading…</div>
             </div>
@@ -82,14 +82,14 @@
     </div>
     <div class="col-md-3 mb-3">
         <div class="chart-card">
-            <h6><i class="fa fa-pills mr-1 text-success"></i> Inhouse vs Regular</h6>
+            <h6><i class="fa fa-pills mr-1 text-success"></i> Inhouse vs Regular (Last 6 Months)</h6>
             <canvas id="inhouseChart" height="160"></canvas>
             <div id="inhouseLegend" class="mt-2 text-center" style="font-size:.75rem;"></div>
         </div>
     </div>
     <div class="col-md-3 mb-3">
         <div class="chart-card">
-            <h6><i class="fa fa-user-md mr-1 text-info"></i> Top Doctors by Sales</h6>
+            <h6><i class="fa fa-user-md mr-1 text-info"></i> Top Doctors by Sales (Last 6 Months)</h6>
             <div id="doctorSalesBars">
                 <div class="text-center text-muted py-3" style="font-size:.8rem;"><i class="fa fa-spinner fa-spin"></i> Loading…</div>
             </div>

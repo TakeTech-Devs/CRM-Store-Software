@@ -145,8 +145,8 @@ class StockWriteoffController extends Controller
 
         $count = DB::table('stock_writeoff')
             ->where('store_id', $storeId)
-            ->whereYear('writeoff_date', date('Y'))
-            ->whereMonth('writeoff_date', date('m'))
+            ->where('writeoff_date', '>=', now()->startOfMonth()->toDateString())
+            ->where('writeoff_date', '<', now()->startOfMonth()->addMonth()->toDateString())
             ->count();
 
         $sequence = str_pad($count + 1, 3, '0', STR_PAD_LEFT);

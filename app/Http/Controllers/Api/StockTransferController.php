@@ -150,8 +150,8 @@ class StockTransferController extends Controller
 
         $count = DB::table('stock_transfer')
             ->where('from_store_id', $fromStoreId)
-            ->whereYear('transfer_date', date('Y'))
-            ->whereMonth('transfer_date', date('m'))
+            ->where('transfer_date', '>=', now()->startOfMonth()->toDateString())
+            ->where('transfer_date', '<', now()->startOfMonth()->addMonth()->toDateString())
             ->count();
 
         $sequence = str_pad($count + 1, 3, '0', STR_PAD_LEFT);

@@ -34,6 +34,9 @@
     .pf-brand    { flex: 0.8; }
     .pf-product  { flex: 1.2; }
     .pf-pack     { flex: 0.8; }
+    .pf-category { flex: 0.8; min-width: 90px; }
+    .pf-unit, .pf-qty { min-width: 62px; }
+    .pf-discount { min-width: 62px; }
     .pf-price    { flex: 0.7; }
     .pf-unit     { flex: 0.4; }
     .pf-qty      { flex: 0.5; }
@@ -408,6 +411,12 @@
     let appliedCreditAmt = 0;
     let appliedCreditNoteNo = '';
 
+    // One token per form. If the same bill is submitted twice (double click, Enter held down),
+    // the server recognises the token and returns the bill it already made instead of a second one.
+    const billRequestToken = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+        : (Date.now().toString(36) + Math.random().toString(36).slice(2));
+    let billSubmitting = false;
+
     // Populates the Credit Note dropdown with whatever's active for this phone.
     // A customer usually redeems a credit note before another one is issued, so
     // there's normally just one — auto-select it. But nothing stops a customer
@@ -570,6 +579,10 @@
                 return;
             }
 
+            if (billSubmitting) return; // already sending this bill
+            billSubmitting = true;
+            $('#submitBilling').prop('disabled', true);
+
             const payload = gatherFormData();
             let csrfToken = $('meta[name="csrf-token"]').attr('content');
 
@@ -585,6 +598,8 @@
                     viewAndPrintBill(billId);
                 });
             }, (error) => {
+                billSubmitting = false;
+                $('#submitBilling').prop('disabled', false);
                 Swal.fire({
                     title: "Error!",
                     icon: "error",
@@ -908,16 +923,17 @@
         });
     }
 
-    let billingProductOptions = [];
+    let billingProductOptionsByBrand = {};
 
-    function loadBillingProductOptions(callback) {
-        if (billingProductOptions.length > 0) {
-            callback(billingProductOptions);
+    // Stock is fetched one brand at a time (and kept for the life of the page), not all at once.
+    function loadBillingProductOptions(brandId, callback) {
+        if (billingProductOptionsByBrand[brandId]) {
+            callback(billingProductOptionsByBrand[brandId]);
             return;
         }
-        ajaxGetData('/billing/product-options', (res) => {
-            billingProductOptions = res?.data || [];
-            callback(billingProductOptions);
+        ajaxGetData('/billing/product-options?brand_id=' + encodeURIComponent(brandId), (res) => {
+            billingProductOptionsByBrand[brandId] = res?.data || [];
+            callback(billingProductOptionsByBrand[brandId]);
         });
     }
 
@@ -932,6 +948,7 @@
     }
 
     function resetCascadeFrom(id, field) {
+        $(`#category_display${id}`).val('');
         const fields = ['product', 'pack', 'price'];
         fields.slice(fields.indexOf(field)).forEach(f => {
             const sel = $(`#${f}_select${id}`);
@@ -965,7 +982,7 @@
     }
 
     function loadProductsForBrand(id, brandId) {
-        loadBillingProductOptions((options) => {
+        loadBillingProductOptions(brandId, (options) => {
             const sel = $(`#product_select${id}`);
             sel.empty().append('<option value="">Choose Product</option>');
             const seen = new Set();
@@ -999,7 +1016,7 @@
     }
 
     function loadPacksForProduct(id, productVal, type, brandId) {
-        loadBillingProductOptions((options) => {
+        loadBillingProductOptions(brandId, (options) => {
             const sel = $(`#pack_select${id}`);
             sel.empty().append('<option value="">Choose Pack</option>');
             let rows = type === 'inhouse'
@@ -1030,7 +1047,7 @@
         if (!val) {
             $(`#unit_value${id}, #totalAmount${id}`).val('');
             $(`#avail_qty_text_${id}`).text('-');
-            $(`#product_name${id}, #inhouse_id${id}, #pack${id}, #pr_ids${id}, #qty${id}, #gstRate${id}, #category${id}, #subCategory${id}`).val('');
+            $(`#product_name${id}, #inhouse_id${id}, #pack${id}, #pr_ids${id}, #qty${id}, #gstRate${id}, #category${id}, #category_display${id}, #subCategory${id}`).val('');
             $(`#assignQty${id}`).val('').css('border-color', '');
             $(`#row_block_${id}`).removeClass('inhouse-row');
             return;
@@ -1045,7 +1062,7 @@
             $(`#pr_ids${id}`).val('');
             $(`#inhouse_id${id}`).val(opt.data('inhouse-id'));
             $(`#qty${id}`).val('');
-            $(`#category${id}`).val(opt.data('category') || '');
+            $(`#category${id}, #category_display${id}`).val(opt.data('category') || '');
             $(`#subCategory${id}`).val(opt.data('sub-category') || '');
             $(`#avail_qty_text_${id}`).text('Inhouse');
             $(`#row_block_${id}`).addClass('inhouse-row');
@@ -1054,7 +1071,7 @@
             $(`#pr_ids${id}`).val(JSON.stringify(opt.data('pr-ids') || []));
             $(`#inhouse_id${id}`).val('');
             $(`#qty${id}`).val(opt.data('qty'));
-            $(`#category${id}`).val(opt.data('category') || '');
+            $(`#category${id}, #category_display${id}`).val(opt.data('category') || '');
             $(`#subCategory${id}`).val(opt.data('sub-category') || '');
             $(`#avail_qty_text_${id}`).text('A: ' + opt.data('qty'));
             $(`#row_block_${id}`).removeClass('inhouse-row');
@@ -1064,7 +1081,7 @@
     }
 
     function loadPricesForPack(id, productVal, packId, type, brandId) {
-        loadBillingProductOptions((options) => {
+        loadBillingProductOptions(brandId, (options) => {
             const sel = $(`#price_select${id}`);
             const display = $(`#price_display${id}`);
             sel.empty().append('<option value="">Choose Price</option>');
@@ -1168,6 +1185,10 @@
                     <select class="form-control mt-1" data-count="${id}" id="pack_select${id}" disabled>
                         <option value="">Choose Pack</option>
                     </select>
+                </div>
+                <div class="product-field pf-category">
+                    <small class="text-muted font-weight-bold">Category</small>
+                    <input type="text" class="form-control mt-1" id="category_display${id}" readonly tabindex="-1" placeholder="-" />
                 </div>
                 <div class="product-field pf-price">
                     <small class="text-muted font-weight-bold">Price</small>
@@ -1385,6 +1406,7 @@
             sgst: $('#totalSGST').text(),
             billing_date: formattedDate,
             credit_note_no: appliedCreditNoteNo || null,
+                request_token: billRequestToken,
             product_billings: products
         };
 

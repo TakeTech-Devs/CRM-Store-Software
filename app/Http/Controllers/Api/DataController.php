@@ -247,10 +247,17 @@ class DataController extends Controller
         }
     }
 
-    public function billingProductOptions() {
+    public function billingProductOptions(Request $request) {
         try {
+            // The billing / transfer / write-off pages ask for one brand at a time
+            // (?brand_id=12, or ?brand_id=inhouse) so a store with thousands of stock rows
+            // never ships the whole catalogue to the browser. No brand_id = everything (old behaviour).
+            $brandId = $request->query('brand_id');
+            $wantInhouse = $brandId === null || $brandId === '' || $brandId === 'inhouse';
+            $wantRegular = $brandId === null || $brandId === '' || ($brandId !== 'inhouse' && ctype_digit((string) $brandId));
+
             // Regular store-assigned products
-            $regular = DB::table('purchase_request')
+            $regular = !$wantRegular ? collect() : DB::table('purchase_request')
                 ->join('product', 'purchase_request.product_id', '=', 'product.id')
                 ->join('pack', 'purchase_request.pack_id', '=', 'pack.id')
                 ->join('price', 'purchase_request.price_id', '=', 'price.id')
@@ -261,6 +268,7 @@ class DataController extends Controller
                     $q->whereNull('purchase_request.exp_date')
                       ->orWhere('purchase_request.exp_date', '>', now()->toDateString());
                 })
+                ->when($brandId !== null && $brandId !== '', fn ($q) => $q->where('product.brand_id', (int) $brandId))
                 ->select(
                     DB::raw("'regular' as type"),
                     'purchase_request.id as purchase_request_id',
@@ -283,7 +291,7 @@ class DataController extends Controller
                 ->get();
 
             // Inhouse products — no stock, flat price, no GST
-            $inhouse = DB::table('inhouse_product')
+            $inhouse = !$wantInhouse ? collect() : DB::table('inhouse_product')
                 ->join('category', 'inhouse_product.category_id', '=', 'category.id')
                 ->join('sub_category', 'inhouse_product.sub_category_id', '=', 'sub_category.id')
                 ->join('pack', 'inhouse_product.pack_id', '=', 'pack.id')

@@ -57,8 +57,8 @@ class ReturnController extends Controller
 
         $count = DB::table($creditTable)
             ->where('store_id', $storeId)
-            ->whereYear('return_date', date('Y'))
-            ->whereMonth('return_date', date('m'))
+            ->where('return_date', '>=', now()->startOfMonth()->toDateString())
+            ->where('return_date', '<', now()->startOfMonth()->addMonth()->toDateString())
             ->count();
 
         $sequence = str_pad($count + 1, 3, '0', STR_PAD_LEFT);

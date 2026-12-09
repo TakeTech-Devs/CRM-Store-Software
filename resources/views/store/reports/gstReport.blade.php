@@ -33,8 +33,21 @@
     </div>
 
     <div class="container-fluid">
+        <div class="form-row align-items-end mb-2 no-print">
+            <div class="col-md-3 form-group">
+                <label for="start_date">Start Date</label>
+                <input type="date" class="form-control" id="start_date">
+            </div>
+            <div class="col-md-3 form-group">
+                <label for="end_date">End Date</label>
+                <input type="date" class="form-control" id="end_date">
+            </div>
+            <div class="col-md-2 form-group">
+                <button class="btn btn-success btn-md" id="filterReport">Find</button>
+            </div>
+        </div>
         <div class="row">
-            <div class="col-md-12 mt-4" id="reportSection">
+            <div class="col-md-12 mt-2" id="reportSection">
                 <div class="table-responsive">
                     <div id="printArea">
                         <table class="table text-dark border table-hover text-center" id="reportTable">
@@ -61,10 +74,22 @@
 
 <script>
     $(document).ready(function() {
+
+        // Default range: first of this month to today (local date, YYYY-MM-DD).
+        function localDate(d) {
+            return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        }
+        function setDefaultRange() {
+            const now = new Date();
+            $('#start_date').val(localDate(new Date(now.getFullYear(), now.getMonth(), 1)));
+            $('#end_date').val(localDate(now));
+        }
+
         function generateReport() {
             $.ajax({
                 url: "{{ url('/api/gst-report') }}",
                 method: 'GET',
+                data: { start_date: $('#start_date').val(), end_date: $('#end_date').val() },
                 success: function(response) {
                     if (response.status === 'success') {
                         let salesData = response.data;
@@ -86,7 +111,7 @@
                             `;
                         });
 
-                        $('#reportData').html(html);
+                        $('#reportData').html(html || '<tr><td colspan="8" class="text-center text-muted">No bills in this date range.</td></tr>');
                     } else {
                         alert('No data found for the selected month.');
                     }
@@ -97,7 +122,20 @@
             });
         }
 
+        setDefaultRange();
         generateReport();
+
+        $('#start_date').on('change', function () {
+            $('#end_date').attr('min', $(this).val());
+            if ($('#end_date').val() && $('#end_date').val() < $(this).val()) $('#end_date').val($(this).val());
+        });
+        $('#filterReport').on('click', function () {
+            if (!$('#start_date').val() || !$('#end_date').val()) {
+                alert('Please select both start and end dates.');
+                return;
+            }
+            generateReport();
+        });
 
         document.getElementById("printButton").addEventListener("click", function() {
             printModalContent();
@@ -111,6 +149,7 @@
         var storeHeading = `
             <div style="text-align: center;">
                 <h2>GST Report</h2>
+                <div>${$('#start_date').val()} to ${$('#end_date').val()}</div>
             </div>
         `;
 
