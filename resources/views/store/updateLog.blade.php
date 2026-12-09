@@ -123,6 +123,22 @@
                 'Fixed: the Doctor Report and GST Report could show no data when the app was opened on a different address or port.',
             ],
         ],
+        '1.0.12' => [
+            'label' => 'Version Update',
+            'date'  => '2026-12-09',
+            'notes' => [
+                'Much faster with large amounts of data. The database is now indexed when you apply this update (it may take a few seconds), and the billing lists, Stock Report, Expiry Report, dashboard and reports load only what is needed instead of everything at once.',
+                'Customer Billing and Staff Billing lists now show 10 bills per page with a short page list, and search runs across all bills, not just the ones on screen.',
+                'Create Bill, Stock Transfer and Stock Write-off: after you choose a Brand, only that brand\'s products are loaded.',
+                'Sales (Cumulative), GST and Doctor reports now have Start Date and End Date and open on the current month by default. Pick a different range and press Find to see older bills.',
+                'Analytics and the dashboard cards now count returns (credit notes) against sales. Analytics charts show the last 6 months.',
+                'Sales report: each credit note is shown next to the bill it belongs to, with the returned amount and the net amount. Totals show Total Sales, Returns and Net Sales.',
+                'Expiry Report: medicines that expire exactly 30 days from today are now included in "Going to expire soon".',
+                'Create Bill pages: the Submit button locks after one click and a "Please wait" screen appears, so a bill can no longer be created twice by clicking again. The same screen now appears whenever a button is waiting on the server.',
+                'Billing rows now show the Category of each product (for example Mt Mix in Inhouse products).',
+                'Fixed: the Doctor Report could leave the Product Name and HSN Code blank for some bills when a doctor had a very large number of bills.',
+            ],
+        ],
     ];
 @endphp
 
