@@ -470,6 +470,8 @@ class DataFetchController extends Controller
                 'supplier' => $this->syncRemoteTable('supplier', ['id', 'supplier_name', 'status', 'created_at', 'updated_at']),
                 'pack' => $this->syncRemoteTable('pack', ['id', 'pack_name', 'status', 'created_at', 'updated_at']),
                 'price' => $this->syncRemoteTable('price', ['id', 'price_name', 'created_at', 'updated_at']),
+                // The HSN list: `product.hsn_code` holds the id of an entry here, and reports show its code.
+                'tax_tables' => $this->syncRemoteTable('tax_tables', ['id', 'hsn', 'gst', 'created_at', 'updated_at']),
                 'product' => $this->syncRemoteTable('product', ['id', 'product_name', 'brand_id', 'category_id', 'sub_category_id', 'hsn_code', 'gst', 'status', 'created_at', 'updated_at']),
                 'customer' => $this->syncCustomerTable(),
                 'staff'  => $this->syncStaffTable(),

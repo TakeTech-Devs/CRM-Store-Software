@@ -143,6 +143,13 @@
                 'Sales (Cumulative) report: new "Export to Excel (CSV)" button for the dates you have selected.',
             ],
         ],
+        '1.0.13' => [
+            'label' => 'Version Update',
+            'date'  => '2026-12-10',
+            'notes' => [
+                'GST, Doctor and Stock reports: the HSN Code now shows the actual HSN code instead of an internal list number. Run Sync In once after updating so the HSN list is downloaded.',
+            ],
+        ],
     ];
 @endphp
 

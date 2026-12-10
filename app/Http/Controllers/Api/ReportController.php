@@ -80,9 +80,10 @@ class ReportController extends Controller
                 $found = $found->concat(
                     DB::table($itemTable)
                         ->join('product', $itemTable . '.productId', '=', 'product.id')
+                        ->leftJoin('tax_tables as tax', 'product.hsn_code', '=', 'tax.id')
                         ->whereIn($itemTable . '.cb_id', $chunk->all())
                         ->orderBy($itemTable . '.id')
-                        ->select($itemTable . '.cb_id', 'product.product_name', 'product.hsn_code')
+                        ->select($itemTable . '.cb_id', 'product.product_name', DB::raw('COALESCE(tax.hsn, product.hsn_code) as hsn_code'))
                         ->get()
                 );
             }
@@ -498,29 +499,31 @@ class ReportController extends Controller
         $customerBills = DB::table('customer_product_billing as cpb')
             ->join('customer_billing as cb', 'cpb.cb_id', '=', 'cb.id')
             ->join('product as p', 'cpb.productId', '=', 'p.id')
+            ->leftJoin('tax_tables as tax', 'p.hsn_code', '=', 'tax.id')
             ->where('cb.total_amt', '>', 0)
             ->where('cb.billing_date', '>=', $from)->where('cb.billing_date', '<', $until)
             ->select(
-                'cb.billing_date', 'p.hsn_code', 'p.gst',
+                'cb.billing_date', DB::raw('COALESCE(tax.hsn, p.hsn_code) as hsn_code'), 'p.gst',
                 // Sum the LINE amounts. Summing the bill's total_amt here would add the
                 // whole bill once for every line on it (a 3-line bill counted 3x).
                 DB::raw('SUM(cpb.totalAmount) as total_amount'),
                 DB::raw('SUM(COALESCE(cpb.gstAmount, cpb.totalAmount * p.gst / 100)) as gst_amount')
             )
-            ->groupBy('cb.billing_date', 'p.hsn_code', 'p.gst');
+            ->groupBy('cb.billing_date', DB::raw('COALESCE(tax.hsn, p.hsn_code)'), 'p.gst');
 
         // Fetch the billing data from staff_product_billing
         $staffBills = DB::table('staff_product_billing as cpb')
             ->join('staff_billing as cb', 'cpb.cb_id', '=', 'cb.id')
             ->join('product as p', 'cpb.productId', '=', 'p.id')
+            ->leftJoin('tax_tables as tax', 'p.hsn_code', '=', 'tax.id')
             ->where('cb.total_amt', '>', 0)
             ->where('cb.billing_date', '>=', $from)->where('cb.billing_date', '<', $until)
             ->select(
-                'cb.billing_date', 'p.hsn_code', 'p.gst',
+                'cb.billing_date', DB::raw('COALESCE(tax.hsn, p.hsn_code) as hsn_code'), 'p.gst',
                 DB::raw('SUM(cpb.totalAmount) as total_amount'),
                 DB::raw('SUM(COALESCE(cpb.gstAmount, cpb.totalAmount * p.gst / 100)) as gst_amount')
             )
-            ->groupBy('cb.billing_date', 'p.hsn_code', 'p.gst');
+            ->groupBy('cb.billing_date', DB::raw('COALESCE(tax.hsn, p.hsn_code)'), 'p.gst');
 
         // Combine both queries using union, then merge customer + staff rows that
         // share the same date / HSN / rate into one line of the report.
@@ -575,7 +578,8 @@ class ReportController extends Controller
                 ->join('category as c', 'p.category_id', '=', 'c.id')
                 ->join('sub_category as sc', 'p.sub_category_id', '=', 'sc.id')
                 ->join('pack as pk', 'pse.pack_id', '=', 'pk.id')
-                ->join('price as pr', 'pse.price_id', '=', 'pr.id');
+                ->join('price as pr', 'pse.price_id', '=', 'pr.id')
+                ->leftJoin('tax_tables as tax', 'p.hsn_code', '=', 'tax.id');
 
             $groupBy = ['pse.product_id', 'pse.brand_id', 'pse.pack_id', 'pse.price_id', 'pse.exp_date'];
             $columns = [
@@ -587,7 +591,7 @@ class ReportController extends Controller
                 DB::raw('MAX(pr.price_name) as price_name'),
                 DB::raw('SUM(pse.qty) as qty'),
                 'pse.exp_date',
-                DB::raw('MAX(p.hsn_code) as hsn_code'),
+                DB::raw('MAX(COALESCE(tax.hsn, p.hsn_code)) as hsn_code'),
                 DB::raw('MAX(p.gst) as gst'),
                 DB::raw('MIN(pse.created_at) as created_at'),
             ];
@@ -601,7 +605,7 @@ class ReportController extends Controller
                       ->orWhere('b.brand_name', 'like', $like)
                       ->orWhere('c.category_name', 'like', $like)
                       ->orWhere('sc.sub_category_name', 'like', $like)
-                      ->orWhere('p.hsn_code', 'like', $like);
+                      ->orWhere('tax.hsn', 'like', $like);
                 });
             }
 
@@ -642,7 +646,8 @@ class ReportController extends Controller
                 ->join('category as c', 'p.category_id', '=', 'c.id')
                 ->join('sub_category as sc', 'p.sub_category_id', '=', 'sc.id')
                 ->whereIn('p.id', $keys->pluck('product_id')->unique()->all())
-                ->select('p.id', 'p.product_name', 'p.hsn_code', 'p.gst', 'c.category_name', 'sc.sub_category_name')
+                ->leftJoin('tax_tables as tax', 'p.hsn_code', '=', 'tax.id')
+                ->select('p.id', 'p.product_name', DB::raw('COALESCE(tax.hsn, p.hsn_code) as hsn_code'), 'p.gst', 'c.category_name', 'sc.sub_category_name')
                 ->get()->keyBy('id');
             $brands = DB::table('brand')->whereIn('id', $keys->pluck('brand_id')->unique()->all())->pluck('brand_name', 'id');
             $packs  = DB::table('pack')->whereIn('id', $keys->pluck('pack_id')->unique()->all())->pluck('pack_name', 'id');
