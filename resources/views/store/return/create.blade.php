@@ -113,6 +113,7 @@
                 </div>
                 <div style="text-align:center; width: 100%; margin-bottom: 15px;">
                     <button class="btn btn-sm shadow btn-primary" id="printCreditNoteBtn">Print</button>
+                    <button type="button" class="btn btn-sm shadow btn-warning" data-slip="creditNotePrintArea">Print 80 mm</button>
                     <button class="btn btn-sm shadow btn-success" id="newReturnBtn">New Return</button>
                     <button class="btn btn-sm shadow btn-secondary" id="cnBackToList">Back to List</button>
                 </div>

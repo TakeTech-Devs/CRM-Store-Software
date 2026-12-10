@@ -272,9 +272,11 @@
 
                         </table>
                     </div>
+                    <div id="auditDiscountNote" class="alert alert-warning small mx-2 text-left" style="display:none;"></div>
                     <div style="text-align:center; width: 100%; margin-bottom: 25px !important;">
                         <button class="btn btn-sm shadow btn-primary" id="printButton">Print</button>
                         <button class="btn btn-sm shadow btn-info" id="printButtonTVS">Print TVS RP 45</button>
+                        <button type="button" class="btn btn-sm shadow btn-warning" data-slip="printArea">Print 80 mm</button>
                     </div>
                 </div>
             </div>
@@ -579,6 +581,12 @@
                     $('.dlNumber').text(store?.dl_number || 'Not Provided');
                     $('.helplineNumber').text(store?.helpline_number || 'Not Provided');
 
+                    const audited = items.filter(i => parseFloat(i.audit_discount) > 0);
+                    const note = $('#auditDiscountNote').empty().toggle(audited.length > 0);
+                    if (audited.length) {
+                        note.append($('<strong>').text('Audit discount (not printed on the bill):'));
+                        audited.forEach(i => note.append($('<div>').text(`${i.product_name || 'Item'} (${i.pack || '-'}): ${parseFloat(i.audit_discount)}%`)));
+                    }
                     $('#invoice_table tbody').empty();
                     items.forEach((item, index) => {
                         $('#invoice_table tbody').append(`

@@ -125,7 +125,7 @@
         ],
         '1.0.12' => [
             'label' => 'Version Update',
-            'date'  => '2026-12-09',
+            'date'  => '2026-12-10',
             'notes' => [
                 'Much faster with large amounts of data. The database is now indexed when you apply this update (it may take a few seconds), and the billing lists, Stock Report, Expiry Report, dashboard and reports load only what is needed instead of everything at once.',
                 'Customer Billing and Staff Billing lists now show 10 bills per page with a short page list, and search runs across all bills, not just the ones on screen.',
@@ -137,6 +137,10 @@
                 'Create Bill pages: the Submit button locks after one click and a "Please wait" screen appears, so a bill can no longer be created twice by clicking again. The same screen now appears whenever a button is waiting on the server.',
                 'Billing rows now show the Category of each product (for example Mt Mix in Inhouse products).',
                 'Fixed: the Doctor Report could leave the Product Name and HSN Code blank for some bills when a doctor had a very large number of bills.',
+                'New "Print 80 mm" button on bills and credit notes for 80 mm thermal rolls. The existing Print and Print TVS RP 45 buttons work as before.',
+                'Create Bill: each product row has a new "Audit (%)" box for an audit discount. It is saved for internal records only: it does not change the price and is not printed. You can see it in the View window of the bill.',
+                'Sales (Cumulative) report: shows Taxable value, CGST, SGST and GST for each bill, with totals for GST on sales, GST on returns and net GST.',
+                'Sales (Cumulative) report: new "Export to Excel (CSV)" button for the dates you have selected.',
             ],
         ],
     ];

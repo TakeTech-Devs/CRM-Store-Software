@@ -252,6 +252,9 @@ class ReportController extends Controller
             'total_sales_amount' => 0,   // gross: sum of bill totals
             'total_returns'      => 0,   // credit notes issued in the period
             'net_sales_amount'   => 0,   // gross - returns
+            'sales_gst'          => 0,   // GST as billed
+            'returns_gst'        => 0,   // GST on the returned items
+            'net_gst'            => 0,
             'cash_payments'      => 0,   // money actually collected (credit-note part excluded)
             'card_payments'      => 0,
             'online_payments'    => 0,
@@ -273,6 +276,16 @@ class ReportController extends Controller
         if ($recentLimit) $customerQuery->orderByDesc('billing_date')->orderByDesc('id')->limit($recentLimit);
         $customerBillingData = $customerQuery->get();
 
+        // The bill's own GST figures, i.e. what was printed on it: taxable value = amount - GST.
+        $gstOf = function (float $amount, float $gst, ?float $cgst = null, ?float $sgst = null): array {
+            return [
+                'taxable_amt' => round($amount - $gst, 2),
+                'cgst'        => round($cgst ?? $gst / 2, 2),
+                'sgst'        => round($sgst ?? $gst / 2, 2),
+                'gst'         => round($gst, 2),
+            ];
+        };
+
         // Credit notes (returns) issued in the period, indexed by the bill they came from,
         // so each one can be shown on its own bill.
         $creditNotesByBill = ['Customer' => [], 'Staff' => []];
@@ -285,11 +298,24 @@ class ReportController extends Controller
             $q = DB::table($table);
             if ($startDate) $q->where('return_date', '>=', $startDate);
             if ($endDate)   $q->where('return_date', '<=', $endDate);
-            foreach ($q->orderBy('return_date')->orderBy('id')->get() as $cn) {
+            $notes = $q->orderBy('return_date')->orderBy('id')->get();
+
+            // GST of the returned items, one total per credit note (500 ids at a time: MariaDB 10.4).
+            $noteGst = collect();
+            foreach ($notes->pluck('id')->chunk(500) as $chunk) {
+                $noteGst = $noteGst->union(DB::table($table . '_items')
+                    ->whereIn('credit_note_id', $chunk->values()->all())
+                    ->groupBy('credit_note_id')
+                    ->selectRaw('credit_note_id, SUM(gstAmount) as gst')
+                    ->pluck('gst', 'credit_note_id'));
+            }
+
+            foreach ($notes as $cn) {
                 $entry = [
                     'credit_note_no' => $cn->credit_note_no,
                     'amount'         => (float) $cn->total_credit_amt,
                     'date'           => $cn->return_date,
+                    'gst'            => round((float) ($noteGst[$cn->id] ?? 0), 2),
                 ];
                 $creditNotesByBill[$type][$cn->source_bill_id][] = $entry;
                 $allCreditNotes[] = [
@@ -301,6 +327,7 @@ class ReportController extends Controller
                     'entry'       => $entry,
                 ];
                 $cumulativeReport['total_returns'] += $entry['amount'];
+                $cumulativeReport['returns_gst']   += $entry['gst'];
             }
         }
 
@@ -317,6 +344,14 @@ class ReportController extends Controller
                 $billIdsListed[$type][$billing->id] = true;
 
                 $cumulativeReport['total_sales_amount'] += $amt;
+
+                $tax = $gstOf(
+                    $amt,
+                    (float) ($billing->gst ?? 0),
+                    is_numeric($billing->cgst ?? null) ? (float) $billing->cgst : null,
+                    is_numeric($billing->sgst ?? null) ? (float) $billing->sgst : null
+                );
+                $cumulativeReport['sales_gst'] += $tax['gst'];
 
                 if ($paymentType === 'cash') {
                     $cumulativeReport['cash_payments'] += $collected;
@@ -339,7 +374,8 @@ class ReportController extends Controller
                     'net_amt'             => round($amt - $returned, 2),
                     'credit_note_applied' => $billing->credit_note_no,       // credit note used to pay this bill
                     'credit_applied_amt'  => $creditApplied,
-                ];
+                    'returned_gst'        => round(array_sum(array_column($issued, 'gst')), 2),
+                ] + $tax;
             }
         }
 
@@ -361,11 +397,15 @@ class ReportController extends Controller
                 'net_amt'             => -$cn['entry']['amount'],
                 'credit_note_applied' => null,
                 'credit_applied_amt'  => 0,
-            ];
+                'returned_gst'        => $cn['entry']['gst'],
+            ] + $gstOf(0, 0);
         }
 
         $cumulativeReport['total_returns']    = round($cumulativeReport['total_returns'], 2);
         $cumulativeReport['net_sales_amount'] = round($cumulativeReport['total_sales_amount'] - $cumulativeReport['total_returns'], 2);
+        $cumulativeReport['sales_gst']        = round($cumulativeReport['sales_gst'], 2);
+        $cumulativeReport['returns_gst']      = round($cumulativeReport['returns_gst'], 2);
+        $cumulativeReport['net_gst']          = round($cumulativeReport['sales_gst'] - $cumulativeReport['returns_gst'], 2);
 
         // Sort all transactions by date descending
         usort($cumulativeReport['transactions'], fn($a, $b) => strcmp($b['date'], $a['date']));

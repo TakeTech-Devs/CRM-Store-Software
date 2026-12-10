@@ -399,6 +399,7 @@
                 <div style="text-align:center; width: 100%; margin-bottom: 25px !important;">
                     <button class="btn btn-sm shadow btn-primary" id="printButton">Print</button>
                     <button class="btn btn-sm shadow btn-info" id="printButtonTVS">Print TVS RP 45</button>
+                    <button type="button" class="btn btn-sm shadow btn-warning" data-slip="printArea">Print 80 mm</button>
                     <button class="btn btn-sm shadow btn-success" id="createNewBill" style="margin-left: 10px;">Create New Bill</button>
                     <button class="btn btn-sm shadow btn-secondary" id="backToList" style="margin-left: 10px;">Back to List</button>
                 </div>
@@ -826,6 +827,7 @@
     function resetRowCompletely(id, $row) {
         resetCascadeFrom(id, 'product');
         $(`#discount${id}`).val('0');
+        $(`#auditDiscount${id}`).val('0');
         const brandSel = $(`#brand_select${id}`);
         if (brandSel.hasClass('select2-hidden-accessible')) brandSel.select2('destroy');
         populateBrandSelect(id);
@@ -842,6 +844,7 @@
         unit: /^unit_value(\d+)$/,
         qty: /^assignQty(\d+)$/,
         discount: /^discount(\d+)$/,
+        auditDiscount: /^auditDiscount(\d+)$/,
         total: /^totalAmount(\d+)$/,
     };
 
@@ -885,7 +888,7 @@
 
         const idMap = {
             brand: 'brand_select', product: 'product_select', pack: 'pack_select',
-            unit: 'unit_value', qty: 'assignQty', discount: 'discount', total: 'totalAmount',
+            unit: 'unit_value', qty: 'assignQty', discount: 'discount', auditDiscount: 'auditDiscount', total: 'totalAmount',
         };
         const $target = $(`#${idMap[slot]}${rowId}`);
         if (!$target.length) return;
@@ -1209,6 +1212,10 @@
                     <small class="text-muted font-weight-bold">Discount (%)</small>
                     <input type="number" class="form-control mt-1" name="discount[]" id="discount${id}" value="0" />
                 </div>
+                <div class="product-field pf-discount" title="Recorded for audit only. It does not change the price and is not printed on the bill.">
+                    <small class="text-muted font-weight-bold">Audit (%)</small>
+                    <input type="number" class="form-control mt-1" name="audit_discount[]" id="auditDiscount${id}" value="0" min="0" max="100" step="0.01" />
+                </div>
                 <div class="product-field pf-total">
                     <small class="text-muted font-weight-bold">Total Amount</small>
                     <input type="text" class="form-control mt-1" name="totalAmount[]" id="totalAmount${id}" readonly />
@@ -1367,6 +1374,7 @@
             const unitValue   = row.querySelector(`[name="unit_value[]"]`).value;
             const qty         = row.querySelector(`[name="assignQty[]"]`).value;
             const discount    = row.querySelector(`[name="discount[]"]`).value;
+            const audit_discount = row.querySelector(`[name="audit_discount[]"]`).value;
             const totalAmount = row.querySelector(`[name="totalAmount[]"]`).value;
             const gstRate     = row.querySelector(`[name="gstRate[]"]`).value;
             const gstAmount   = row.querySelector(`[name="gstAmount[]"]`).value;
@@ -1382,6 +1390,7 @@
                 qty,
                 unitValue,
                 discount,
+                audit_discount,
                 totalAmount,
                 gstRate,
                 gstAmount

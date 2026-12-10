@@ -147,6 +147,8 @@ class StaffBilling extends Controller
                     'category' => $value['category'],
                     'subCategory' => $value['subCategory'],
                     'discount' => $value['discount'],
+                    // Audit only: stored with the line, never used in any price and never printed.
+                    'audit_discount' => max(0, min(100, (float) ($value['audit_discount'] ?? 0))),
                     'pack' => $value['pack'],
                     'productId' => $value['productId'] ?? null,
                     'inhouse_product_id' => $value['inhouse_product_id'] ?? null,
