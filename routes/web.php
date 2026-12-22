@@ -132,6 +132,7 @@ Route::prefix('api')->group(function () {
     Route::get('/analytics', [ReportController::class, 'analyticsData']);
     Route::get('/monthly-earnings', [ReportController::class, 'monthlyEarnings']);
     Route::get('/update/check', [UpdateController::class, 'checkForUpdate']);
+    Route::get('/update/notice', [UpdateController::class, 'updateNotice']);
     Route::post('/update/apply', [UpdateController::class, 'applyUpdate']);
     Route::get('/update/history', [UpdateController::class, 'history']);
 });

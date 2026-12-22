@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use RecursiveDirectoryIterator;
@@ -28,11 +29,17 @@ class UpdateController extends Controller
     ];
     private const MAX_ATTEMPTS = 3;
 
+    // The dashboard notice asks the update server at most this often (a failed ask is retried sooner).
+    private const NOTICE_CACHE_KEY = 'update_notice_latest';
+    private const NOTICE_OK_SECONDS = 3600;
+    private const NOTICE_FAIL_SECONDS = 900;
+
     public function checkForUpdate()
     {
         try {
             $manifest = $this->fetchManifest();
             $currentVersion = $this->currentVersion();
+            $this->rememberLatestVersion($manifest['version'], self::NOTICE_OK_SECONDS);
 
             return response()->json([
                 'status' => 200,
@@ -44,6 +51,57 @@ class UpdateController extends Controller
             ]);
         } catch (Throwable $th) {
             return response()->json(['status' => 500, 'message' => $th->getMessage()], 500);
+        }
+    }
+
+    /**
+     * For the dashboard banner. Never an error: if the update server cannot be reached the answer is
+     * simply "no update". The answer is remembered for an hour, because this app runs on a
+     * single-threaded PHP server and an offline PC must not wait on the network at every dashboard load.
+     */
+    public function updateNotice()
+    {
+        $current = $this->currentVersion();
+        $latest  = $this->latestKnownVersion();
+
+        return response()->json([
+            'status' => 200,
+            'data'   => [
+                'current_version' => $current,
+                'latest_version'  => $latest,
+                'has_update'      => $latest !== null && version_compare($latest, $current, '>'),
+            ],
+        ]);
+    }
+
+    private function latestKnownVersion(): ?string
+    {
+        try {
+            $remembered = Cache::store('file')->get(self::NOTICE_CACHE_KEY);
+            if (is_array($remembered)) {
+                return $remembered['version'];
+            }
+        } catch (Throwable $e) {
+            // no cache available: ask the server instead of failing
+        }
+
+        try {
+            $version = $this->fetchManifest(3)['version'];
+            $this->rememberLatestVersion($version, self::NOTICE_OK_SECONDS);
+        } catch (Throwable $e) {
+            $version = null;
+            $this->rememberLatestVersion(null, self::NOTICE_FAIL_SECONDS);
+        }
+
+        return $version;
+    }
+
+    private function rememberLatestVersion(?string $version, int $seconds): void
+    {
+        try {
+            Cache::store('file')->put(self::NOTICE_CACHE_KEY, ['version' => $version], now()->addSeconds($seconds));
+        } catch (Throwable $e) {
+            // ignore
         }
     }
 
@@ -184,14 +242,14 @@ class UpdateController extends Controller
         ]);
     }
 
-    private function fetchManifest(): array
+    private function fetchManifest(int $timeout = 10): array
     {
         $manifestUrl = config('update.manifest_url');
         if (!$manifestUrl) {
             throw new \Exception('Update server is not configured.');
         }
 
-        $response = $this->http(10)->get($manifestUrl);
+        $response = $this->http($timeout)->get($manifestUrl);
         if (!$response->successful()) {
             throw new \Exception('Could not reach the update server.');
         }

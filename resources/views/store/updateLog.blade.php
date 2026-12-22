@@ -150,6 +150,13 @@
                 'GST, Doctor and Stock reports: the HSN Code now shows the actual HSN code instead of an internal list number. Run Sync In once after updating so the HSN list is downloaded.',
             ],
         ],
+        '1.0.14' => [
+            'label' => 'Version Update',
+            'date'  => '2026-12-22',
+            'notes' => [
+                'The Dashboard now shows a notice, with a View update button, whenever a newer version of the software is available. The notice goes away once the update is applied. It does not slow the app down, and nothing is shown if there is no internet connection.',
+            ],
+        ],
     ];
 @endphp
 

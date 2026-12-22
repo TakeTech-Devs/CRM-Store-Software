@@ -19,6 +19,11 @@
 .db-banner-actions { display:flex; flex-direction:column; align-items:flex-end; gap:.35rem; }
 .db-banner-actions .btn { font-size:.8rem; font-weight:600; border-radius:8px; padding:.35rem .9rem; }
 
+/* ── Update notice ── */
+.db-update-notice { display:none; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.5rem; padding:.55rem 1.8rem; background:#fff7e6; border-bottom:1px solid #ffd591; color:#613400; font-size:.85rem; }
+.db-update-notice i { color:#d46b08; margin-right:.4rem; }
+.db-update-notice .btn { font-size:.78rem; font-weight:700; border-radius:8px; padding:.25rem .8rem; }
+
 /* ── KPI Strip ── */
 .kpi-strip { background:#fff; border-bottom:1px solid #eef0f4; padding:.6rem 1.8rem; display:flex; gap:.75rem; overflow-x:auto; }
 .kpi-strip::-webkit-scrollbar { height:4px; }
@@ -105,6 +110,12 @@
             <i class="fa fa-history mr-1"></i> Sync History
         </a>
     </div>
+</div>
+
+{{-- ── UPDATE NOTICE (shown only when a newer version is published) ── --}}
+<div class="db-update-notice" id="updateNotice" role="status">
+    <div><i class="fa fa-arrow-circle-up"></i><strong>A new update is available.</strong> Version <span id="updateNoticeLatest"></span> is ready (you have <span id="updateNoticeCurrent"></span>).</div>
+    <a href="{{ url('store/updates') }}" class="btn btn-warning">View update</a>
 </div>
 
 {{-- ── KPI STRIP ── --}}
@@ -298,6 +309,15 @@ $(document).ready(function () {
     $.get('/api/zero-stock-medicine', r => $('#zeroStockMedicine').text(r.status==='success' ? r.data.count : '–'));
 
     // Counts only — the server works them out, so the dashboard never downloads the whole stock list.
+    // Update notice: an unreachable update server simply means no notice.
+    $.get('/api/update/notice', function (r) {
+        const d = r && r.data;
+        if (!d || !d.has_update) return;
+        $('#updateNoticeLatest').text(d.latest_version);
+        $('#updateNoticeCurrent').text(d.current_version);
+        $('#updateNotice').css('display', 'flex');
+    });
+
     $.get('/api/expiry-report', { summary: 1 }, function (r) {
         if (r.status !== 200) { $('#expiredMedicines').text('–'); $('#expiringSoon').text('–'); return; }
         const expired  = (r.summary && r.summary.expired)  || 0;
