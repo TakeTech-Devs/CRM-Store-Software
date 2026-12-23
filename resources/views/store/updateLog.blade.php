@@ -168,6 +168,13 @@
                 'Inhouse medicines deleted on Admin are no longer offered for billing. Old bills are not changed.',
             ],
         ],
+        '1.0.16' => [
+            'label' => 'Version Update',
+            'date'  => '2026-12-23',
+            'notes' => [
+                'Update Log now shows the newest version at the top.',
+            ],
+        ],
     ];
 @endphp
 
@@ -230,13 +237,8 @@
         </div>
         <div class="card-body">
             <ul class="version-timeline" id="versionAccordion">
-                <li class="v-item base">
-                    <div class="v-header">
-                        <span><i class="fas fa-flag mr-2"></i>{{ $changelog['1.0.0']['label'] }}</span>
-                        <span>1.0.0</span>
-                    </div>
-                </li>
-                @foreach ($changelog as $version => $entry)
+                {{-- Newest first. New entries are still added at the end of $changelog above. --}}
+                @foreach (array_reverse($changelog, true) as $version => $entry)
                     @continue($version === '1.0.0')
                     @php $itemId = str_replace('.', '-', $version); @endphp
                     <li class="v-item">
@@ -260,6 +262,12 @@
                         </div>
                     </li>
                 @endforeach
+                <li class="v-item base">
+                    <div class="v-header">
+                        <span><i class="fas fa-flag mr-2"></i>{{ $changelog['1.0.0']['label'] }}</span>
+                        <span>1.0.0</span>
+                    </div>
+                </li>
             </ul>
         </div>
     </div>
