@@ -465,10 +465,12 @@ class DataFetchController extends Controller
 
             $summary = [
                 'brand' => $this->syncRemoteTable('brand', ['id', 'brand_name', 'status', 'created_at', 'updated_at']),
-                'category' => $this->syncRemoteTable('category', ['id', 'category_name', 'status', 'created_at', 'updated_at']),
-                'sub_category' => $this->syncRemoteTable('sub_category', ['id', 'category_id', 'sub_category_name', 'status', 'created_at', 'updated_at']),
+                // Category, sub-category and pack are downloaded in full: the inhouse list points at
+                // them by id, so a row missed here shows a wrong name on a medicine.
+                'category' => $this->syncRemoteTable('category', ['id', 'category_name', 'status', 'created_at', 'updated_at'], fullPull: true),
+                'sub_category' => $this->syncRemoteTable('sub_category', ['id', 'category_id', 'sub_category_name', 'status', 'created_at', 'updated_at'], fullPull: true),
                 'supplier' => $this->syncRemoteTable('supplier', ['id', 'supplier_name', 'status', 'created_at', 'updated_at']),
-                'pack' => $this->syncRemoteTable('pack', ['id', 'pack_name', 'status', 'created_at', 'updated_at']),
+                'pack' => $this->syncRemoteTable('pack', ['id', 'pack_name', 'status', 'created_at', 'updated_at'], fullPull: true),
                 'price' => $this->syncRemoteTable('price', ['id', 'price_name', 'created_at', 'updated_at']),
                 // The HSN list: `product.hsn_code` holds the id of an entry here, and reports show its code.
                 'tax_tables' => $this->syncRemoteTable('tax_tables', ['id', 'hsn', 'gst', 'created_at', 'updated_at']),
@@ -476,7 +478,8 @@ class DataFetchController extends Controller
                 'customer' => $this->syncCustomerTable(),
                 'staff'  => $this->syncStaffTable(),
                 'doctor' => $this->syncDoctorTable(),
-                'inhouse_product' => $this->syncRemoteTable('inhouse_product', ['id', 'product_name', 'price', 'category_id', 'sub_category_id', 'pack_id', 'status', 'created_at', 'updated_at'], 'inhouse_product_with_price'),
+                'inhouse_product' => $this->syncInhouseProducts(),
+                'pricing_charts' => $this->syncPricingCharts(),
             ];
 
             $summary['store_assign'] = $this->syncStoreAssignments($remoteStore, $storeMetaId);
@@ -511,12 +514,12 @@ class DataFetchController extends Controller
         }
     }
 
-    private function syncRemoteTable(string $table, array $columns, ?string $remoteSource = null): int
+    private function syncRemoteTable(string $table, array $columns, bool $fullPull = false): int
     {
-        $query = DB::connection('remote_mysql')->table($remoteSource ?? $table)->select($columns);
-        $localLatestUpdate = DB::table($table)->max('updated_at');
+        $query = DB::connection('remote_mysql')->table($table)->select($columns);
+        $localLatestUpdate = $fullPull ? null : DB::table($table)->max('updated_at');
 
-        if ($localLatestUpdate && DB::table($table)->exists()) {
+        if ($localLatestUpdate) {
             $query->where(function ($subQuery) use ($localLatestUpdate) {
                 $subQuery->where('updated_at', '>', $localLatestUpdate)
                     ->orWhereNull('updated_at');
@@ -524,16 +527,75 @@ class DataFetchController extends Controller
         }
 
         $rows = $query->get();
+        $this->upsertById($table, $rows);
 
-        // Written in batches of 500 (one INSERT ... ON DUPLICATE KEY UPDATE per batch) instead of
-        // two queries per row, so the first Sync In of a big catalogue takes seconds, not minutes.
+        return $rows->count();
+    }
+
+    // Inhouse medicines are downloaded in full on every Sync In (a few hundred rows). "Changed
+    // since last time" can't be trusted for them: the price comes from Admin's pricing chart,
+    // and Admin can move a medicine to another pack or category without changing its date.
+    private function syncInhouseProducts(): int
+    {
+        $rows = DB::connection('remote_mysql')
+            ->table('inhouse_product_with_price')
+            ->select(['id', 'product_name', 'price', 'category_id', 'sub_category_id', 'pack_id', 'status', 'created_at', 'updated_at'])
+            ->get();
+
+        // An empty answer is far more likely a broken view than an emptied catalogue.
+        if ($rows->isEmpty()) return 0;
+
+        foreach ($rows as $row) {
+            // No pricing chart entry on Admin: keep the row, but don't let it be billed.
+            if ($row->price === null) {
+                $row->price = 0;
+                $row->status = 0;
+            }
+        }
+
+        $this->upsertById('inhouse_product', $rows);
+
+        // Deleted on Admin: switched off rather than deleted, because old bills refer to it.
+        // Compared in PHP, as MariaDB 10.4 mishandles lists of 1000 or more bound values.
+        $onAdmin = $rows->pluck('id')->flip();
+        DB::table('inhouse_product')->where('status', 1)->pluck('id')
+            ->reject(fn ($id) => $onAdmin->has($id))
+            ->chunk(500)
+            ->each(fn ($ids) => DB::table('inhouse_product')->whereIn('id', $ids->values()->all())->update(['status' => 0]));
+
+        return $rows->count();
+    }
+
+    // The inhouse price charts are a small read-only copy of Admin's, so they are replaced
+    // whole (inside the sync's transaction): a price Admin removed disappears here too.
+    private function syncPricingCharts(): int
+    {
+        if (!Schema::hasTable('pricing_charts')) return 0;
+
+        $rows = DB::connection('remote_mysql')
+            ->table('pricing_charts')
+            ->select(['id', 'category_id', 'sub_category_id', 'pack_id', 'product_name_pattern', 'price', 'created_at', 'updated_at'])
+            ->get();
+
+        if ($rows->isEmpty()) return 0;
+
+        DB::table('pricing_charts')->delete();
+        foreach ($rows->chunk(500) as $chunk) {
+            DB::table('pricing_charts')->insert($chunk->map(fn ($row) => (array) $row)->values()->all());
+        }
+
+        return $rows->count();
+    }
+
+    // Written in batches of 500 (one INSERT ... ON DUPLICATE KEY UPDATE per batch) instead of
+    // two queries per row, so the first Sync In of a big catalogue takes seconds, not minutes.
+    private function upsertById(string $table, $rows): void
+    {
         foreach ($rows->chunk(500) as $chunk) {
             $payload = $chunk->map(fn ($row) => $this->onlyExistingColumns($table, (array) $row))->values()->all();
             $updateColumns = array_values(array_diff(array_keys($payload[0]), ['id']));
             DB::table($table)->upsert($payload, ['id'], $updateColumns);
         }
-
-        return $rows->count();
     }
 
     private function syncOutgoingTransferStatuses(?object $localStore): void

@@ -38,17 +38,30 @@
     .product-tbody:nth-child(even) { background-color: #fdf4f0; border-color: #a8a8a8; }
     .product-field { display: flex; flex-direction: column; min-width: 0; }
     .product-field small { white-space: nowrap; }
-    .pf-brand    { flex: 0.8; }
-    .pf-product  { flex: 1.2; }
-    .pf-pack     { flex: 0.8; }
-    .pf-category { flex: 0.8; min-width: 90px; }
-    .pf-unit, .pf-qty { min-width: 62px; }
-    .pf-discount { min-width: 62px; }
-    .pf-price    { flex: 0.7; }
-    .pf-unit     { flex: 0.4; }
-    .pf-qty      { flex: 0.5; }
-    .pf-discount { flex: 0.5; }
-    .pf-total    { flex: 0.6; }
+    .pf-brand       { flex: 0.75; }
+    .pf-product     { flex: 1.25; }
+    .pf-pack        { flex: 0.7; }
+    .pf-category    { flex: 1; }
+    .pf-subcategory { flex: 0.75; }
+    .pf-price       { flex: 0.6; }
+    .pf-unit        { flex: 0.45; }
+    .pf-qty         { flex: 0.5; }
+    .pf-discount    { flex: 0.5; }
+    .pf-total       { flex: 0.6; }
+    .pf-unit, .pf-qty, .pf-discount { min-width: 50px; }
+    .product-tbody { gap: 6px; }
+    .product-tbody small { font-size: 74%; overflow: hidden; text-overflow: ellipsis; }
+    .product-tbody .form-control { padding-left: 6px; padding-right: 4px; font-size: 0.85rem; }
+    .product-tbody .select2-container { font-size: 0.85rem; }
+    .product-tbody .select2-container--default .select2-selection--single .select2-selection__rendered { padding-left: 6px; padding-right: 18px; }
+    /* Every box in the row is the same height, whether typed, read-only or a dropdown. */
+    .product-tbody .form-control,
+    .product-tbody .select2-container--default .select2-selection--single { height: 40px !important; min-height: 40px; }
+    .product-tbody .form-control { margin-top: .25rem !important; }
+    .product-tbody .select2-container { margin-top: .25rem; }
+    .product-tbody .select2-container--default .select2-selection--single .select2-selection__rendered { line-height: 38px; }
+    .product-tbody .select2-container--default .select2-selection--single .select2-selection__arrow { height: 38px; }
+    .product-tbody.needs-choice .pf-subcategory small { color: #dc2626 !important; }
     @media print {
         body * {
             border: none !important;
@@ -313,6 +326,7 @@
     </div>
 </div>
 
+<script src="{{ asset('assets/js/inhouse-choices.js') }}"></script>
 <script>
     let appliedCreditAmt = 0;
     let appliedCreditNoteNo = '';
@@ -475,6 +489,16 @@
                         hasError = true;
                     }
                 });
+
+                if ($('#dynamicForm .product-tbody.needs-choice').length) {
+                    closeAllSelect2();
+                    Swal.fire({
+                        title: "Sub Category needed",
+                        icon: "error",
+                        text: "Choose the Sub Category for the highlighted inhouse medicine.",
+                    });
+                    return;
+                }
 
                 if (hasError) {
                     Swal.fire({
@@ -754,6 +778,8 @@
             brand: /^brand_select(\d+)$/,
             product: /^product_select(\d+)$/,
             pack: /^pack_select(\d+)$/,
+            category: /^category_(?:select|display)(\d+)$/,
+            subcategory: /^subcategory_(?:select|display)(\d+)$/,
             price: /^price_(?:select|display)(\d+)$/,
             unit: /^unit_value(\d+)$/,
             qty: /^assignQty(\d+)$/,
@@ -790,12 +816,12 @@
         }
 
         function focusSlotInRow(slot, rowId) {
-            if (slot === 'price') {
-                const $priceSelect = $(`#price_select${rowId}`);
-                if ($priceSelect.hasClass('select2-hidden-accessible') && $priceSelect.is(':visible')) {
-                    openSelect2Safe(`#price_select${rowId}`);
+            if (slot === 'price' || slot === 'category' || slot === 'subcategory') {
+                const $select = $(`#${slot}_select${rowId}`);
+                if ($select.hasClass('select2-hidden-accessible') && $select.is(':visible')) {
+                    openSelect2Safe(`#${slot}_select${rowId}`);
                 } else {
-                    document.getElementById(`price_display${rowId}`)?.focus({ preventScroll: true });
+                    document.getElementById(`${slot}_display${rowId}`)?.focus({ preventScroll: true });
                 }
                 return;
             }
@@ -855,6 +881,7 @@
         }
 
         let billingProductOptionsByBrand = {};
+        let billingInhouseCharts = [];
 
         // Stock is fetched one brand at a time (and kept for the life of the page), not all at once.
         function loadBillingProductOptions(brandId, callback) {
@@ -863,6 +890,7 @@
                 return;
             }
             ajaxGetData('/billing/product-options?brand_id=' + encodeURIComponent(brandId), (res) => {
+                if (brandId === 'inhouse') billingInhouseCharts = res?.charts || [];
                 billingProductOptionsByBrand[brandId] = res?.data || [];
                 callback(billingProductOptionsByBrand[brandId]);
             });
@@ -879,7 +907,6 @@
         }
 
         function resetCascadeFrom(id, field) {
-            $(`#category_display${id}`).val('');
             const fields = ['product', 'pack', 'price'];
             fields.slice(fields.indexOf(field)).forEach(f => {
                 const sel = $(`#${f}_select${id}`);
@@ -887,13 +914,21 @@
                 sel.empty().append(`<option value="">Choose ${f.charAt(0).toUpperCase()+f.slice(1)}</option>`).prop('disabled', true).show();
                 sel.off('select2:select select2:clear');
             });
+            // Category and Sub Category sit between Pack and Price, so any reset clears them.
+            ['category', 'subcategory'].forEach(f => {
+                const sel = $(`#${f}_select${id}`);
+                if (sel.hasClass('select2-hidden-accessible')) sel.select2('destroy');
+                sel.off('select2:select').empty().hide();
+                $(`#${f}_display${id}`).val('').show();
+            });
+            $(`#category${id}, #subCategory${id}`).val('');
             $(`#price_display${id}`).hide().val('');
             $(`#unit_value${id}`).val('');
             $(`#totalAmount${id}`).val('');
             $(`#avail_qty_text_${id}`).text('-');
             $(`#product_name${id}, #inhouse_id${id}, #pack${id}, #pr_ids${id}, #qty${id}, #gstRate${id}`).val('');
             $(`#assignQty${id}`).val('').css('border-color', '');
-            $(`#row_block_${id}`).removeClass('inhouse-row');
+            $(`#row_block_${id}`).removeClass('inhouse-row needs-choice');
         }
 
         function populateBrandSelect(id) {
@@ -951,16 +986,18 @@
             loadBillingProductOptions(brandId, (options) => {
                 const sel = $(`#pack_select${id}`);
                 sel.empty().append('<option value="">Choose Pack</option>');
-                let rows = type === 'inhouse'
-                    ? options.filter(o => o.type === 'inhouse' && String(o.product_name) === String(productVal))
-                    : options.filter(o => o.type === 'regular' && String(o.product_id) === String(productVal) && String(o.brand_id) === String(brandId));
-                const seen = new Set();
-                rows.forEach(o => {
-                    if (!seen.has(o.pack_id)) {
-                        seen.add(o.pack_id);
-                        sel.append(`<option value="${o.pack_id}">${o.pack_name}</option>`);
-                    }
-                });
+                if (type === 'inhouse') {
+                    InhouseChoices.packs(inhouseChoicesFor(options, productVal)).forEach(p =>
+                        sel.append(new Option(p.name, p.key)));
+                } else {
+                    const seen = new Set();
+                    options.filter(o => o.type === 'regular' && String(o.product_id) === String(productVal) && String(o.brand_id) === String(brandId)).forEach(o => {
+                        if (!seen.has(o.pack_id)) {
+                            seen.add(o.pack_id);
+                            sel.append(`<option value="${o.pack_id}">${o.pack_name}</option>`);
+                        }
+                    });
+                }
                 sel.prop('disabled', false);
                 if (sel.hasClass('select2-hidden-accessible')) sel.select2('destroy');
                 sel.select2({ width: '100%', placeholder: 'Choose Pack' });
@@ -968,7 +1005,8 @@
                     const packId = $(this).val();
                     resetCascadeFrom(id, 'price');
                     if (!packId) return;
-                    loadPricesForPack(id, productVal, packId, type, brandId);
+                    if (type === 'inhouse') loadInhouseCategories(id, productVal, packId);
+                    else loadPricesForPack(id, productVal, packId, brandId);
                 });
                 openSelect2Safe(sel);
             });
@@ -979,87 +1017,136 @@
             if (!val) {
                 $(`#unit_value${id}, #totalAmount${id}`).val('');
                 $(`#avail_qty_text_${id}`).text('-');
-                $(`#product_name${id}, #inhouse_id${id}, #pack${id}, #pr_ids${id}, #qty${id}, #gstRate${id}, #category${id}, #category_display${id}, #subCategory${id}`).val('');
+                $(`#product_name${id}, #inhouse_id${id}, #pack${id}, #pr_ids${id}, #qty${id}, #gstRate${id}, #category${id}, #subCategory${id}`).val('');
                 $(`#assignQty${id}`).val('').css('border-color', '');
                 $(`#row_block_${id}`).removeClass('inhouse-row');
                 return;
             }
-            const isInhouse = opt.data('type') === 'inhouse';
             $(`#pack${id}`).val(opt.data('pack-name'));
             $(`#unit_value${id}`).val(opt.data('price'));
             $(`#gstRate${id}`).val(opt.data('gst') || 0);
             $(`#assignQty${id}`).css('border-color', '');
-            if (isInhouse) {
-                $(`#product_name${id}`).val('');
-                $(`#pr_ids${id}`).val('');
-                $(`#inhouse_id${id}`).val(opt.data('inhouse-id'));
-                $(`#qty${id}`).val('');
-                $(`#category${id}, #category_display${id}`).val(opt.data('category') || '');
-                $(`#subCategory${id}`).val(opt.data('sub-category') || '');
-                $(`#avail_qty_text_${id}`).text('Inhouse');
-                $(`#row_block_${id}`).addClass('inhouse-row');
-            } else {
-                $(`#product_name${id}`).val(opt.data('product-id'));
-                $(`#pr_ids${id}`).val(JSON.stringify(opt.data('pr-ids') || []));
-                $(`#inhouse_id${id}`).val('');
-                $(`#qty${id}`).val(opt.data('qty'));
-                $(`#category${id}, #category_display${id}`).val(opt.data('category') || '');
-                $(`#subCategory${id}`).val(opt.data('sub-category') || '');
-                $(`#avail_qty_text_${id}`).text('A: ' + opt.data('qty'));
-                $(`#row_block_${id}`).removeClass('inhouse-row');
-            }
+            $(`#product_name${id}`).val(opt.data('product-id'));
+            $(`#pr_ids${id}`).val(JSON.stringify(opt.data('pr-ids') || []));
+            $(`#inhouse_id${id}`).val('');
+            $(`#qty${id}`).val(opt.data('qty'));
+            $(`#category${id}, #category_display${id}`).val(opt.data('category') || '');
+            $(`#subCategory${id}, #subcategory_display${id}`).val(opt.data('sub-category') || '');
+            $(`#avail_qty_text_${id}`).text('A: ' + opt.data('qty'));
+            $(`#row_block_${id}`).removeClass('inhouse-row');
             updateTotalForRow($(`#row_block_${id}`));
             document.getElementById(`assignQty${id}`)?.focus({ preventScroll: true });
         }
 
-        function loadPricesForPack(id, productVal, packId, type, brandId) {
+        function inhouseRows(options, productVal) {
+            return options.filter(o => o.type === 'inhouse' && String(o.product_name) === String(productVal));
+        }
+
+        function inhouseChoicesFor(options, productVal) {
+            return InhouseChoices.build(inhouseRows(options, productVal), billingInhouseCharts);
+        }
+
+        function fillChoiceSelect(sel, placeholder, values, chosen) {
+            if (sel.hasClass('select2-hidden-accessible')) sel.select2('destroy');
+            sel.off('select2:select').empty().append(new Option(placeholder, ''));
+            values.forEach(v => sel.append(new Option(v, v)));
+            sel.val(chosen || '').prop('disabled', false).show();
+            sel.select2({ width: '100%', placeholder: placeholder, dropdownAutoWidth: true });
+        }
+
+        // Inhouse: Pack is picked, now Category (its own, or MT-MIX) -> Sub Category -> Price.
+        // The medicine's own category and sub-category come preselected.
+        function loadInhouseCategories(id, productVal, packKey) {
+            loadBillingProductOptions('inhouse', (options) => {
+                const choices = inhouseChoicesFor(options, productVal);
+                const inPack = choices.filter(c => c.packKey === packKey);
+                const categories = [...new Set(inPack.map(c => c.category))];
+                const own = inPack.find(c => c.own);
+                const ctx = { choices, packKey, ownSub: inhouseRows(options, productVal)[0].sub_category_name };
+
+                $(`#category_display${id}, #subcategory_display${id}, #price_select${id}`).hide();
+                $(`#price_display${id}`).show();
+                $(`#row_block_${id}`).addClass('inhouse-row');
+                $(`#avail_qty_text_${id}`).text('Inhouse');
+
+                const sel = $(`#category_select${id}`);
+                fillChoiceSelect(sel, 'Category', categories, own ? own.category : categories[0]);
+                sel.on('select2:select', function () {
+                    loadInhouseSubCategories(id, ctx, $(this).val(), true);
+                });
+                loadInhouseSubCategories(id, ctx, sel.val(), false);
+            });
+        }
+
+        function loadInhouseSubCategories(id, ctx, category, changedByUser) {
+            const chartOrder = billingInhouseCharts.map(c => c.sub_category_name);
+            const subs = [...new Set(ctx.choices
+                .filter(c => c.packKey === ctx.packKey && c.category === category)
+                .map(c => c.subCategory))]
+                .sort((a, b) => chartOrder.indexOf(a) - chartOrder.indexOf(b));
+            const preferred = subs.includes(ctx.ownSub) ? ctx.ownSub : (subs.length === 1 ? subs[0] : '');
+
+            const sel = $(`#subcategory_select${id}`);
+            fillChoiceSelect(sel, 'Choose', subs, preferred);
+            sel.on('select2:select', function () {
+                setInhousePrice(id, ctx, category, $(this).val());
+            });
+            setInhousePrice(id, ctx, category, preferred);
+            if (changedByUser || !preferred) openSelect2Safe(sel);
+        }
+
+        function setInhousePrice(id, ctx, category, subCategory) {
+            const choice = ctx.choices.find(c =>
+                c.packKey === ctx.packKey && c.category === category && c.subCategory === subCategory);
+            const $row = $(`#row_block_${id}`);
+
+            $(`#product_name${id}, #pr_ids${id}, #qty${id}`).val('');
+            $row.toggleClass('needs-choice', !choice);
+            $(`#inhouse_id${id}`).val(choice ? choice.inhouseId : '');
+            $(`#pack${id}`).val(choice ? choice.packName : '');
+            $(`#category${id}`).val(choice ? choice.category : '');
+            $(`#subCategory${id}`).val(choice ? choice.subCategory : '');
+            $(`#unit_value${id}`).val(choice ? choice.price : '');
+            $(`#price_display${id}`).val(choice ? '₹' + choice.price : '');
+            $(`#gstRate${id}`).val(0);
+            $(`#assignQty${id}`).css('border-color', '');
+            calculateTotalAmount();
+            if (choice) document.getElementById(`assignQty${id}`)?.focus({ preventScroll: true });
+        }
+
+        function loadPricesForPack(id, productVal, packId, brandId) {
             loadBillingProductOptions(brandId, (options) => {
                 const sel = $(`#price_select${id}`);
                 const display = $(`#price_display${id}`);
                 sel.empty().append('<option value="">Choose Price</option>');
-                let rows = type === 'inhouse'
-                    ? options.filter(o => o.type === 'inhouse' && String(o.product_name) === String(productVal) && String(o.pack_id) === String(packId))
-                    : options.filter(o => o.type === 'regular' && String(o.product_id) === String(productVal) && String(o.pack_id) === String(packId) && String(o.brand_id) === String(brandId));
+                const rows = options.filter(o => o.type === 'regular' && String(o.product_id) === String(productVal) && String(o.pack_id) === String(packId) && String(o.brand_id) === String(brandId));
                 let priceCount = 0;
-                if (type === 'inhouse') {
-                    priceCount = rows.length;
-                    rows.forEach(o => {
-                        sel.append(`<option value="inhouse_${o.inhouse_product_id}"
-                            data-type="inhouse"
-                            data-price="${o.price_name}"
-                            data-gst="0"
-                            data-pack-name="${o.pack_name}"
-                            data-inhouse-id="${o.inhouse_product_id}"
-                            data-category="${o.category_name}"
-                            data-sub-category="${o.sub_category_name}"
-                        >&#8377;${o.price_name}</option>`);
-                    });
-                } else {
-                    // Group batches by price_name — sum qty, collect all IDs
-                    const groups = {};
-                    rows.forEach(o => {
-                        const key = String(o.price_name);
-                        if (!groups[key]) {
-                            groups[key] = { price_name: o.price_name, gst: o.gst || 0, pack_name: o.pack_name, product_id: o.product_id, total_qty: 0, pr_ids: [], category_name: o.category_name, sub_category_name: o.sub_category_name };
-                        }
-                        groups[key].total_qty += (parseFloat(o.avail_qty) || 0);
-                        groups[key].pr_ids.push(o.purchase_request_id);
-                    });
-                    priceCount = Object.keys(groups).length;
-                    Object.values(groups).forEach(g => {
-                        sel.append(`<option value="${g.pr_ids[0]}"
-                            data-type="regular"
-                            data-price="${g.price_name}"
-                            data-gst="${g.gst}"
-                            data-qty="${g.total_qty}"
-                            data-pack-name="${g.pack_name}"
-                            data-product-id="${g.product_id}"
-                            data-pr-ids='${JSON.stringify(g.pr_ids)}'
-                            data-category="${g.category_name}"
-                            data-sub-category="${g.sub_category_name}"
-                        >&#8377;${g.price_name}</option>`);
-                    });
-                }
+                $(`#category_display${id}`).val(rows[0]?.category_name || '');
+                $(`#subcategory_display${id}`).val(rows[0]?.sub_category_name || '');
+                // Group batches by price_name — sum qty, collect all IDs
+                const groups = {};
+                rows.forEach(o => {
+                    const key = String(o.price_name);
+                    if (!groups[key]) {
+                        groups[key] = { price_name: o.price_name, gst: o.gst || 0, pack_name: o.pack_name, product_id: o.product_id, total_qty: 0, pr_ids: [], category_name: o.category_name, sub_category_name: o.sub_category_name };
+                    }
+                    groups[key].total_qty += (parseFloat(o.avail_qty) || 0);
+                    groups[key].pr_ids.push(o.purchase_request_id);
+                });
+                priceCount = Object.keys(groups).length;
+                Object.values(groups).forEach(g => {
+                    sel.append(`<option value="${g.pr_ids[0]}"
+                        data-type="regular"
+                        data-price="${g.price_name}"
+                        data-gst="${g.gst}"
+                        data-qty="${g.total_qty}"
+                        data-pack-name="${g.pack_name}"
+                        data-product-id="${g.product_id}"
+                        data-pr-ids='${JSON.stringify(g.pr_ids)}'
+                        data-category="${g.category_name}"
+                        data-sub-category="${g.sub_category_name}"
+                    >&#8377;${g.price_name}</option>`);
+                });
 
                 sel.off('select2:select select2:clear');
 
@@ -1132,6 +1219,12 @@
                     <div class="product-field pf-category">
                         <small class="text-muted font-weight-bold">Category</small>
                         <input type="text" class="form-control mt-1" id="category_display${id}" readonly tabindex="-1" placeholder="-" />
+                        <select class="form-control mt-1 select2-manual" id="category_select${id}" style="display:none;"></select>
+                    </div>
+                    <div class="product-field pf-subcategory">
+                        <small class="text-muted font-weight-bold">Sub Category</small>
+                        <input type="text" class="form-control mt-1" id="subcategory_display${id}" readonly tabindex="-1" placeholder="-" />
+                        <select class="form-control mt-1 select2-manual" id="subcategory_select${id}" style="display:none;"></select>
                     </div>
                     <div class="product-field pf-price">
                         <small class="text-muted font-weight-bold">Price</small>

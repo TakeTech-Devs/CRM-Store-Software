@@ -157,6 +157,17 @@
                 'The Dashboard now shows a notice, with a View update button, whenever a newer version of the software is available. The notice goes away once the update is applied. It does not slow the app down, and nothing is shown if there is no internet connection.',
             ],
         ],
+        '1.0.15' => [
+            'label' => 'Version Update',
+            'date'  => '2026-12-23',
+            'notes' => [
+                'IMPORTANT: run Sync In once after this update. It downloads the inhouse price charts needed for the new billing choices.',
+                'Customer and Staff billing now have Category and Sub Category after Pack. For inhouse medicines you can choose either: the medicine\'s own category or MT-MIX (Mother Tincture mix). The price follows the chart for what you choose. The medicine\'s own category and sub category are selected for you.',
+                'For sealed medicines, Category and Sub Category are shown but cannot be changed.',
+                'Fixed: inhouse medicines could show the wrong pack size and category after changes on Admin. Sync In now downloads the full inhouse list every time, so pack, category and price changes made on Admin reach the store.',
+                'Inhouse medicines deleted on Admin are no longer offered for billing. Old bills are not changed.',
+            ],
+        ],
     ];
 @endphp
 

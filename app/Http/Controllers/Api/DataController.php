@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use DB;
 
 class DataController extends Controller
@@ -308,16 +309,38 @@ class DataController extends Controller
                     DB::raw('NULL as price_id'),
                     'inhouse_product.price as price_name',
                     DB::raw('NULL as brand_id'),
+                    'category.id as category_id',
                     'category.category_name',
                     'sub_category.sub_category_name',
                     'inhouse_product.id as inhouse_product_id'
                 )
                 ->orderBy('inhouse_product.product_name')
+                ->orderBy('inhouse_product.id')
                 ->get();
 
             $data = $regular->concat($inhouse)->values();
 
-            return response()->json(['status' => 200, 'data' => $data], 200);
+            // Admin's inhouse price charts: the billing page builds the category, sub-category
+            // and price choices from them. Entries pointing at a sub-category that no longer
+            // exists are left out.
+            $charts = !$wantInhouse || !Schema::hasTable('pricing_charts') ? collect() : DB::table('pricing_charts')
+                ->join('category', 'pricing_charts.category_id', '=', 'category.id')
+                ->join('pack', 'pricing_charts.pack_id', '=', 'pack.id')
+                ->leftJoin('sub_category', 'pricing_charts.sub_category_id', '=', 'sub_category.id')
+                ->where(function ($q) {
+                    $q->whereNull('pricing_charts.sub_category_id')->orWhereNotNull('sub_category.id');
+                })
+                ->orderBy('pricing_charts.id')
+                ->get([
+                    'pricing_charts.category_id',
+                    'category.category_name',
+                    'sub_category.sub_category_name',
+                    'pack.pack_name',
+                    'pricing_charts.product_name_pattern as pattern',
+                    'pricing_charts.price',
+                ]);
+
+            return response()->json(['status' => 200, 'data' => $data, 'charts' => $charts], 200);
         } catch (\Throwable $th) {
             throw $th;
         }
