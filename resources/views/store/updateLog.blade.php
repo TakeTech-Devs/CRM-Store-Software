@@ -185,6 +185,9 @@
                 'All inhouse medicines and MT-MIX now carry 5% GST and their HSN code on new bills.',
                 'GST is now calculated as included in the price, for every medicine, on new bills. The amount the customer pays is not changed.',
                 'The GST report now includes inhouse medicines and MT-MIX.',
+                'Sync Out and Logout: bills, returns, stock transfers and write-offs of one store can no longer overwrite or hide those of another.',
+                'If something could not be sent, Sync Out now says which record. Everything else is still sent. Please tell head office.',
+                'Sync Out now also sends your current stock and the audit discount of each bill item to head office.',
             ],
         ],
     ];
