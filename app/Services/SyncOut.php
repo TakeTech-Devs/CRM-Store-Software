@@ -230,7 +230,7 @@ class SyncOut
 
         // Admin's copies of what this store may hold, grouped by identity.
         $remote = [];
-        foreach ($local()->distinct()->pluck($key[0])->chunk(1000) as $values) {
+        foreach ($local()->distinct()->pluck($key[0])->chunk(500) as $values) {
             $rows = $this->admin->table($header)
                 ->where(function ($query) use ($key, $values) {
                     $query->whereIn($key[0], $values->filter(fn ($value) => $value !== null)->values()->all());
@@ -355,7 +355,7 @@ class SyncOut
     {
         $summaries = [];
 
-        foreach (array_chunk($ids, 1000) as $chunk) {
+        foreach (array_chunk($ids, 500) as $chunk) {
             $rows = $db->table($lines)
                 ->whereIn($foreignKey, $chunk)
                 ->groupBy($foreignKey)
