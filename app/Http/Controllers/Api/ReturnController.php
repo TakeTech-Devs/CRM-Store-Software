@@ -108,11 +108,13 @@ class ReturnController extends Controller
                         DB::raw('COALESCE(product.product_name, inhouse_product.product_name) as product_name'),
                         DB::raw('COALESCE(brand.brand_name, "Inhouse") as brand_name')
                     )
-                    ->get()
+                    ->get();
+
+                $items = \App\Support\MtMix::nameLines($items)
                     ->map(function ($item) use ($e) {
-                        // Inhouse products have no purchase_request batch to restore stock
-                        // into, so they're never eligible for return.
-                        if (!empty($item->inhouse_product_id)) {
+                        // Inhouse and MT-MIX lines have no purchase_request batch to restore
+                        // stock into, so they're never eligible for return.
+                        if (empty($item->productId)) {
                             $item->returnable_qty = 0;
                             return $item;
                         }
@@ -192,7 +194,7 @@ class ReturnController extends Controller
                     return response()->json(['status' => 400, 'message' => 'One of the return items was not found on this bill.'], 400);
                 }
 
-                if (!empty($original->inhouse_product_id)) {
+                if (empty($original->productId)) {
                     DB::rollBack();
                     return response()->json(['status' => 400, 'message' => "Inhouse products ({$original->pack}) are not returnable."], 400);
                 }

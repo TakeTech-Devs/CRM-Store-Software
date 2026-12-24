@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Support\InhouseTax;
+use App\Support\MtMix;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -74,20 +76,36 @@ class ReportController extends Controller
         // of the doctor's bills in a few queries (a query per bill would fire thousands).
         // Lists are sent 500 ids at a time: MariaDB 10.4 returns NO rows for a bound IN (...) list of
         // 1000 or more values.
+        $inhouseHsn = InhouseTax::hsnByDate();
         $firstProducts = function (string $itemTable, $billIds) {
             $found = collect();
             foreach ($billIds->values()->chunk(500) as $chunk) {
                 $found = $found->concat(
                     DB::table($itemTable)
-                        ->join('product', $itemTable . '.productId', '=', 'product.id')
+                        ->leftJoin('product', $itemTable . '.productId', '=', 'product.id')
+                        ->leftJoin('inhouse_product', $itemTable . '.inhouse_product_id', '=', 'inhouse_product.id')
                         ->leftJoin('tax_tables as tax', 'product.hsn_code', '=', 'tax.id')
                         ->whereIn($itemTable . '.cb_id', $chunk->all())
                         ->orderBy($itemTable . '.id')
-                        ->select($itemTable . '.cb_id', 'product.product_name', DB::raw('COALESCE(tax.hsn, product.hsn_code) as hsn_code'))
+                        ->select(
+                            $itemTable . '.cb_id', $itemTable . '.productId', $itemTable . '.inhouse_product_id', $itemTable . '.gstRate',
+                            DB::raw('COALESCE(product.product_name, inhouse_product.product_name) as product_name'),
+                            DB::raw('COALESCE(tax.hsn, product.hsn_code) as hsn_code')
+                        )
                         ->get()
                 );
             }
             return $found->unique('cb_id')->keyBy('cb_id');
+        };
+
+        // MT-MIX has no medicine row to take a name from, and inhouse lines carry their HSN code
+        // only from the time GST applied to them (before that the rate saved on them is 0).
+        $describe = function ($product, string $date) use ($inhouseHsn) {
+            if (!$product) return [null, null];
+            $name = MtMix::isLine($product) ? 'MT-MIX' : $product->product_name;
+            $hsn  = empty($product->productId) && (float) $product->gstRate > 0 ? $inhouseHsn($date) : $product->hsn_code;
+
+            return [$name, $hsn];
         };
 
         // id => phone for a set of ids, fetched 500 at a time.
@@ -109,7 +127,7 @@ class ReportController extends Controller
         $staffPhones   = $phonesById('staff', $staffBilling->pluck('staff_phone'));
 
         foreach ($staffBilling as $billing) {
-            $product = $staffProducts->get($billing->id);
+            [$productName, $hsnCode] = $describe($staffProducts->get($billing->id), $billing->billing_date);
 
             $doctorBillingData[] = [
                 'doctor_name' => $doctorDetails->doctor_name,
@@ -121,8 +139,8 @@ class ReportController extends Controller
                 'staff_phone' => $staffPhones->get($billing->staff_phone) ?? $billing->staff_phone,
                 'paymentType' => $billing->paymentType,
                 'total_amt' => $billing->total_amt,
-                'product_name' => $product->product_name ?? null,
-                'hsn_code' => $product->hsn_code ?? null,
+                'product_name' => $productName,
+                'hsn_code' => $hsnCode,
             ];
         }
 
@@ -136,7 +154,7 @@ class ReportController extends Controller
         $customerPhones   = $phonesById('customer', $customerBilling->pluck('customer_phone'));
 
         foreach ($customerBilling as $billing) {
-            $product = $customerProducts->get($billing->id);
+            [$productName, $hsnCode] = $describe($customerProducts->get($billing->id), $billing->billing_date);
 
             $doctorBillingData[] = [
                 'doctor_name' => $doctorDetails->doctor_name,
@@ -147,8 +165,8 @@ class ReportController extends Controller
                 'customer_phone' => $customerPhones->get($billing->customer_phone) ?? $billing->customer_phone,
                 'paymentType' => $billing->paymentType,
                 'total_amt' => $billing->total_amt,
-                'product_name' => $product->product_name ?? null,
-                'hsn_code' => $product->hsn_code ?? null,
+                'product_name' => $productName,
+                'hsn_code' => $hsnCode,
             ];
         }
 
@@ -507,7 +525,7 @@ class ReportController extends Controller
                 // Sum the LINE amounts. Summing the bill's total_amt here would add the
                 // whole bill once for every line on it (a 3-line bill counted 3x).
                 DB::raw('SUM(cpb.totalAmount) as total_amount'),
-                DB::raw('SUM(COALESCE(cpb.gstAmount, cpb.totalAmount * p.gst / 100)) as gst_amount')
+                DB::raw('SUM(COALESCE(cpb.gstAmount, cpb.totalAmount * p.gst / (100 + p.gst))) as gst_amount')
             )
             ->groupBy('cb.billing_date', DB::raw('COALESCE(tax.hsn, p.hsn_code)'), 'p.gst');
 
@@ -521,7 +539,7 @@ class ReportController extends Controller
             ->select(
                 'cb.billing_date', DB::raw('COALESCE(tax.hsn, p.hsn_code) as hsn_code'), 'p.gst',
                 DB::raw('SUM(cpb.totalAmount) as total_amount'),
-                DB::raw('SUM(COALESCE(cpb.gstAmount, cpb.totalAmount * p.gst / 100)) as gst_amount')
+                DB::raw('SUM(COALESCE(cpb.gstAmount, cpb.totalAmount * p.gst / (100 + p.gst))) as gst_amount')
             )
             ->groupBy('cb.billing_date', DB::raw('COALESCE(tax.hsn, p.hsn_code)'), 'p.gst');
 
@@ -529,9 +547,29 @@ class ReportController extends Controller
         // share the same date / HSN / rate into one line of the report.
         $bills = $customerBills->union($staffBills)->get();
 
+        // Inhouse and MT-MIX lines: GST rate as billed, HSN code as it applied on that date.
+        $inhouseHsn = InhouseTax::hsnByDate();
+        foreach (['customer', 'staff'] as $type) {
+            $lines = DB::table("{$type}_product_billing as cpb")
+                ->join("{$type}_billing as cb", 'cpb.cb_id', '=', 'cb.id')
+                ->whereNull('cpb.productId')
+                ->where('cpb.gstRate', '>', 0)
+                ->where('cb.total_amt', '>', 0)
+                ->where('cb.billing_date', '>=', $from)->where('cb.billing_date', '<', $until)
+                ->select('cb.billing_date', 'cpb.gstRate as gst', DB::raw('SUM(cpb.totalAmount) as total_amount'), DB::raw('SUM(cpb.gstAmount) as gst_amount'))
+                ->groupBy('cb.billing_date', 'cpb.gstRate')
+                ->get();
+
+            foreach ($lines as $line) {
+                $line->hsn_code = $inhouseHsn($line->billing_date);
+                $line->gst = (string) (float) $line->gst;
+                $bills->push($line);
+            }
+        }
+
         $merged = [];
         foreach ($bills as $bill) {
-            $key = $bill->billing_date . '|' . $bill->hsn_code . '|' . $bill->gst;
+            $key = $bill->billing_date . '|' . $bill->hsn_code . '|' . (float) $bill->gst;
             $merged[$key] ??= [
                 'billing_date' => $bill->billing_date,
                 'hsn_code'     => $bill->hsn_code,
@@ -872,7 +910,7 @@ class ReportController extends Controller
             ->join('customer_billing as cb', 'cpb.cb_id', '=', 'cb.id')
             ->where('cb.store_id', $storeId)
             ->where('cb.billing_date', '>=', $windowStart)
-            ->selectRaw('SUM(CASE WHEN cpb.productId IS NOT NULL THEN cpb.qty ELSE 0 END) as regular_qty, SUM(CASE WHEN cpb.inhouse_product_id IS NOT NULL THEN cpb.qty ELSE 0 END) as inhouse_qty')
+            ->selectRaw('SUM(CASE WHEN cpb.productId IS NOT NULL THEN cpb.qty ELSE 0 END) as regular_qty, SUM(CASE WHEN cpb.productId IS NULL THEN cpb.qty ELSE 0 END) as inhouse_qty')
             ->first();
         $regularQty = $qtySplit->regular_qty ?? 0;
         $inhouseQty = $qtySplit->inhouse_qty ?? 0;

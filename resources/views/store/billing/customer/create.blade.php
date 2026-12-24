@@ -326,7 +326,7 @@
     </div>
 </div>
 
-<script src="{{ asset('assets/js/inhouse-choices.js') }}"></script>
+<script src="{{ asset('assets/js/inhouse-choices.js') }}?v={{ filemtime(public_path('assets/js/inhouse-choices.js')) }}"></script>
 <script>
     let appliedCreditAmt = 0;
     let appliedCreditNoteNo = '';
@@ -493,9 +493,9 @@
                 if ($('#dynamicForm .product-tbody.needs-choice').length) {
                     closeAllSelect2();
                     Swal.fire({
-                        title: "Sub Category needed",
+                        title: "Selection needed",
                         icon: "error",
-                        text: "Choose the Sub Category for the highlighted inhouse medicine.",
+                        text: "Choose the Pack and Sub Category on the highlighted row, or delete that row.",
                     });
                     return;
                 }
@@ -758,6 +758,7 @@
                 resetRowCompletely(id, $row);
             } else {
                 $row.remove();
+                renumberMixRows();
                 calculateTotalAmount();
             }
         }
@@ -882,6 +883,7 @@
 
         let billingProductOptionsByBrand = {};
         let billingInhouseCharts = [];
+        let billingInhouseGst = 0;
 
         // Stock is fetched one brand at a time (and kept for the life of the page), not all at once.
         function loadBillingProductOptions(brandId, callback) {
@@ -890,7 +892,10 @@
                 return;
             }
             ajaxGetData('/billing/product-options?brand_id=' + encodeURIComponent(brandId), (res) => {
-                if (brandId === 'inhouse') billingInhouseCharts = res?.charts || [];
+                if (brandId === 'inhouse') {
+                    billingInhouseCharts = res?.charts || [];
+                    billingInhouseGst = Number(res?.inhouse_gst) || 0;
+                }
                 billingProductOptionsByBrand[brandId] = res?.data || [];
                 callback(billingProductOptionsByBrand[brandId]);
             });
@@ -929,6 +934,11 @@
             $(`#product_name${id}, #inhouse_id${id}, #pack${id}, #pr_ids${id}, #qty${id}, #gstRate${id}`).val('');
             $(`#assignQty${id}`).val('').css('border-color', '');
             $(`#row_block_${id}`).removeClass('inhouse-row needs-choice');
+            // Only a change of brand ends an MT-MIX row.
+            if (field === 'product') {
+                $(`#row_block_${id}`).removeClass('mtmix-row');
+                renumberMixRows();
+            }
         }
 
         function populateBrandSelect(id) {
@@ -943,7 +953,8 @@
                     const brandId = $(this).val();
                     resetCascadeFrom(id, 'product');
                     if (!brandId) return;
-                    loadProductsForBrand(id, brandId);
+                    if (brandId === 'mtmix') startMixRow(id);
+                    else loadProductsForBrand(id, brandId);
                 });
             });
         }
@@ -987,8 +998,8 @@
                 const sel = $(`#pack_select${id}`);
                 sel.empty().append('<option value="">Choose Pack</option>');
                 if (type === 'inhouse') {
-                    InhouseChoices.packs(inhouseChoicesFor(options, productVal)).forEach(p =>
-                        sel.append(new Option(p.name, p.key)));
+                    InhouseChoices.packs(inhouseRows(options, productVal)).forEach(p =>
+                        sel.append(new Option(p.name, p.id)));
                 } else {
                     const seen = new Set();
                     options.filter(o => o.type === 'regular' && String(o.product_id) === String(productVal) && String(o.brand_id) === String(brandId)).forEach(o => {
@@ -1005,7 +1016,7 @@
                     const packId = $(this).val();
                     resetCascadeFrom(id, 'price');
                     if (!packId) return;
-                    if (type === 'inhouse') loadInhouseCategories(id, productVal, packId);
+                    if (type === 'inhouse') loadInhousePack(id, productVal, packId);
                     else loadPricesForPack(id, productVal, packId, brandId);
                 });
                 openSelect2Safe(sel);
@@ -1042,10 +1053,6 @@
             return options.filter(o => o.type === 'inhouse' && String(o.product_name) === String(productVal));
         }
 
-        function inhouseChoicesFor(options, productVal) {
-            return InhouseChoices.build(inhouseRows(options, productVal), billingInhouseCharts);
-        }
-
         function fillChoiceSelect(sel, placeholder, values, chosen) {
             if (sel.hasClass('select2-hidden-accessible')) sel.select2('destroy');
             sel.off('select2:select').empty().append(new Option(placeholder, ''));
@@ -1054,64 +1061,105 @@
             sel.select2({ width: '100%', placeholder: placeholder, dropdownAutoWidth: true });
         }
 
-        // Inhouse: Pack is picked, now Category (its own, or MT-MIX) -> Sub Category -> Price.
-        // The medicine's own category and sub-category come preselected.
-        function loadInhouseCategories(id, productVal, packKey) {
-            loadBillingProductOptions('inhouse', (options) => {
-                const choices = inhouseChoicesFor(options, productVal);
-                const inPack = choices.filter(c => c.packKey === packKey);
-                const categories = [...new Set(inPack.map(c => c.category))];
-                const own = inPack.find(c => c.own);
-                const ctx = { choices, packKey, ownSub: inhouseRows(options, productVal)[0].sub_category_name };
+        // Shows the Sub Category dropdown with nothing preselected; the bill can't be submitted until one is picked.
+        function chooseSubCategory(id, values, onPick) {
+            $(`#subcategory_display${id}`).hide();
+            $(`#row_block_${id}`).addClass('needs-choice');
+            const sel = $(`#subcategory_select${id}`);
+            fillChoiceSelect(sel, 'Choose', values, '');
+            sel.on('select2:select', function () { onPick($(this).val()); });
+            openSelect2Safe(sel);
+        }
 
-                $(`#category_display${id}, #subcategory_display${id}, #price_select${id}`).hide();
+        // Fills a line that has no stock behind it (inhouse or MT-MIX).
+        function setUnstockedLine(id, line) {
+            $(`#product_name${id}, #pr_ids${id}, #qty${id}`).val('');
+            $(`#row_block_${id}`).removeClass('needs-choice');
+            $(`#inhouse_id${id}`).val(line.inhouseId);
+            $(`#pack${id}`).val(line.packName);
+            $(`#category${id}`).val(line.category);
+            $(`#subCategory${id}`).val(line.subCategory);
+            $(`#unit_value${id}`).val(line.price);
+            $(`#price_display${id}`).val('₹' + line.price);
+            $(`#gstRate${id}`).val(billingInhouseGst); // the price already includes this GST
+            $(`#assignQty${id}`).css('border-color', '');
+            calculateTotalAmount();
+            document.getElementById(`assignQty${id}`)?.focus({ preventScroll: true });
+        }
+
+        // Inhouse: Category and Sub Category follow from the medicine and pack, so they are fixed.
+        // Only where a pack has more than one Sub Category (Liquid, Globules) is it chosen here.
+        function loadInhousePack(id, productVal, packKey) {
+            loadBillingProductOptions('inhouse', (options) => {
+                const choices = InhouseChoices.choices(inhouseRows(options, productVal), packKey);
+                if (!choices.length) return;
+
+                $(`#price_select${id}`).hide();
                 $(`#price_display${id}`).show();
                 $(`#row_block_${id}`).addClass('inhouse-row');
                 $(`#avail_qty_text_${id}`).text('Inhouse');
+                $(`#category_display${id}`).val(choices[0].category_name);
 
-                const sel = $(`#category_select${id}`);
-                fillChoiceSelect(sel, 'Category', categories, own ? own.category : categories[0]);
-                sel.on('select2:select', function () {
-                    loadInhouseSubCategories(id, ctx, $(this).val(), true);
-                });
-                loadInhouseSubCategories(id, ctx, sel.val(), false);
+                const use = (row) => {
+                    $(`#category_display${id}`).val(row.category_name);
+                    $(`#subcategory_display${id}`).val(row.sub_category_name);
+                    setUnstockedLine(id, {
+                        inhouseId: row.inhouse_product_id, packName: row.pack_name,
+                        category: row.category_name, subCategory: row.sub_category_name, price: Number(row.price_name),
+                    });
+                };
+                if (choices.length === 1) { use(choices[0]); return; }
+                chooseSubCategory(id, choices.map(c => c.sub_category_name),
+                    sub => use(choices.find(c => c.sub_category_name === sub)));
             });
         }
 
-        function loadInhouseSubCategories(id, ctx, category, changedByUser) {
-            const chartOrder = billingInhouseCharts.map(c => c.sub_category_name);
-            const subs = [...new Set(ctx.choices
-                .filter(c => c.packKey === ctx.packKey && c.category === category)
-                .map(c => c.subCategory))]
-                .sort((a, b) => chartOrder.indexOf(a) - chartOrder.indexOf(b));
-            const preferred = subs.includes(ctx.ownSub) ? ctx.ownSub : (subs.length === 1 ? subs[0] : '');
-
-            const sel = $(`#subcategory_select${id}`);
-            fillChoiceSelect(sel, 'Choose', subs, preferred);
-            sel.on('select2:select', function () {
-                setInhousePrice(id, ctx, category, $(this).val());
+        // "MT-MIX 1", "MT-MIX 2" ... in the order the rows are on the bill.
+        function renumberMixRows() {
+            $('#dynamicForm .product-tbody.mtmix-row').each(function (index) {
+                const id = $(this).find('.row_id').val();
+                $(`#product_select${id} option`).text(`MT-MIX ${index + 1}`);
             });
-            setInhousePrice(id, ctx, category, preferred);
-            if (changedByUser || !preferred) openSelect2Safe(sel);
         }
 
-        function setInhousePrice(id, ctx, category, subCategory) {
-            const choice = ctx.choices.find(c =>
-                c.packKey === ctx.packKey && c.category === category && c.subCategory === subCategory);
-            const $row = $(`#row_block_${id}`);
+        // MT-MIX has no medicine behind it: the name is numbered along the bill, pack and price come
+        // from the Mother Tincture chart, and only the Sub Category is chosen.
+        function startMixRow(id) {
+            loadBillingProductOptions('inhouse', () => {
+                $(`#row_block_${id}`).addClass('inhouse-row mtmix-row needs-choice');
+                $(`#product_select${id}`).empty().append(new Option('MT-MIX', 'mtmix')).val('mtmix').prop('disabled', true);
+                renumberMixRows();
+                $(`#category_display${id}`).val('Mother Tincture');
+                $(`#avail_qty_text_${id}`).text('Inhouse');
 
-            $(`#product_name${id}, #pr_ids${id}, #qty${id}`).val('');
-            $row.toggleClass('needs-choice', !choice);
-            $(`#inhouse_id${id}`).val(choice ? choice.inhouseId : '');
-            $(`#pack${id}`).val(choice ? choice.packName : '');
-            $(`#category${id}`).val(choice ? choice.category : '');
-            $(`#subCategory${id}`).val(choice ? choice.subCategory : '');
-            $(`#unit_value${id}`).val(choice ? choice.price : '');
-            $(`#price_display${id}`).val(choice ? '₹' + choice.price : '');
-            $(`#gstRate${id}`).val(0);
-            $(`#assignQty${id}`).css('border-color', '');
+                const sel = $(`#pack_select${id}`);
+                sel.empty().append('<option value="">Choose Pack</option>');
+                InhouseChoices.mixPacks(billingInhouseCharts).forEach(p => sel.append(new Option(p.name, p.id)));
+                sel.prop('disabled', false);
+                sel.select2({ width: '100%', placeholder: 'Choose Pack' });
+                sel.on('select2:select select2:clear', function () { loadMixPack(id, $(this).val()); });
+                openSelect2Safe(sel);
+            });
+        }
+
+        function loadMixPack(id, packKey) {
+            resetCascadeFrom(id, 'price');
+            $(`#row_block_${id}`).addClass('inhouse-row needs-choice');
+            $(`#category_display${id}`).val('Mother Tincture');
+            $(`#avail_qty_text_${id}`).text('Inhouse');
             calculateTotalAmount();
-            if (choice) document.getElementById(`assignQty${id}`)?.focus({ preventScroll: true });
+            if (!packKey) return;
+
+            const choices = InhouseChoices.mixChoices(billingInhouseCharts, packKey);
+            $(`#price_select${id}`).hide();
+            $(`#price_display${id}`).show();
+            chooseSubCategory(id, choices.map(c => c.sub_category_name), (sub) => {
+                const c = choices.find(x => x.sub_category_name === sub);
+                setUnstockedLine(id, {
+                    inhouseId: '', packName: c.pack_name,
+                    category: 'Mother Tincture', subCategory: sub, price: Number(c.price),
+                });
+            });
         }
 
         function loadPricesForPack(id, productVal, packId, brandId) {
@@ -1274,7 +1322,7 @@
             row.find('input[name="totalAmount[]"]').val(totalAmount.toFixed(2));
 
             // GST Calculation
-            const gstAmount = baseAmount * (gstRate / 100);
+            const gstAmount = totalAmount * gstRate / (100 + gstRate);
             const cgst = gstAmount / 2;
             const sgst = gstAmount / 2;
 
@@ -1324,7 +1372,8 @@
                 totalAmount += amount;
 
                 // --- GST calculations ---
-                const gstAmount = (amount * gstRate) / 100;
+                // Prices include GST. Rounded per line, so the footer equals the lines on the bill.
+                const gstAmount = Math.round(amount * gstRate / (100 + gstRate) * 100) / 100;
                 const cgst = gstAmount / 2;
                 const sgst = gstAmount / 2;
 
@@ -1450,7 +1499,9 @@
                 const isInhouse       = row.classList.contains('inhouse-row');
 
                 // Include row only if it has a product (regular) or an inhouse product
-                if (!productId && !inhouseId) return;
+                const isMix       = row.classList.contains('mtmix-row');
+                const mixReady    = isMix && row.querySelector(`[name="subCategory[]"]`).value;
+                if (!productId && !inhouseId && !mixReady) return;
 
                 const pr_ids_raw  = row.querySelector(`[name="purchase_request_ids[]"]`).value;
                 const purchase_request_ids = (!isInhouse && pr_ids_raw) ? JSON.parse(pr_ids_raw) : [];
@@ -1467,7 +1518,7 @@
 
                 products.push({
                     productId: isInhouse ? null : productId,
-                    inhouse_product_id: isInhouse ? inhouseId : null,
+                    inhouse_product_id: isInhouse && !isMix ? inhouseId : null,
                     purchase_request_ids: isInhouse ? [] : purchase_request_ids,
                     is_inhouse: isInhouse,
                     category,

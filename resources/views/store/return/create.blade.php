@@ -196,7 +196,7 @@ $(document).ready(function () {
         $('#itemsWrap').show();
         const wrap = $('#dynamicItems').empty();
         items.forEach(item => {
-            const isInhouse = !!item.inhouse_product_id;
+            const isInhouse = !item.productId; // inhouse or MT-MIX
             wrap.append(`
                 <div class="product-tbody" data-item-id="${item.id}" data-original-qty="${item.qty}" data-total-amount="${item.totalAmount}">
                     <div class="product-field pf-product">

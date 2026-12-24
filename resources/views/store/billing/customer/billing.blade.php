@@ -630,7 +630,7 @@
                 const items = response.data.items || [];
                 const tbody = $('#editBillItemsBody').empty();
                 items.forEach(item => {
-                    const isInhouse = !!item.inhouse_product_id;
+                    const isInhouse = !item.productId; // inhouse or MT-MIX
                     tbody.append(`
                         <tr data-item-id="${item.id}">
                             <td>${item.product_name || 'N/A'}${isInhouse ? ' <span class="badge badge-secondary">Inhouse</span>' : ''}</td>

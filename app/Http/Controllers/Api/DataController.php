@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
+use App\Support\InhouseTax;
+use App\Support\MtMix;
 use DB;
 
 class DataController extends Controller
@@ -238,14 +240,39 @@ class DataController extends Controller
                 ->get()
                 ->toArray();
 
+            $inhouseBrands = [];
             if (DB::table('inhouse_product')->where('status', 1)->exists()) {
-                array_unshift($brands, (object)['id' => 'inhouse', 'name' => 'Inhouse']);
+                $inhouseBrands[] = (object)['id' => 'inhouse', 'name' => 'Inhouse'];
             }
+            if ($this->motherTinctureChart()->isNotEmpty()) {
+                $inhouseBrands[] = (object)['id' => 'mtmix', 'name' => MtMix::BRAND];
+            }
+            array_unshift($brands, ...$inhouseBrands);
 
             return response()->json(['status' => 200, 'data' => $brands], 200);
         } catch (\Throwable $th) {
             throw $th;
         }
+    }
+
+    // The Mother Tincture chart: price by sub-category and pack. A zero there means "no price set
+    // yet", and entries pointing at a sub-category that no longer exists are left out.
+    private function motherTinctureChart()
+    {
+        if (!Schema::hasTable('pricing_charts')) return collect();
+
+        return DB::table('pricing_charts')
+            ->join('category', 'pricing_charts.category_id', '=', 'category.id')
+            ->join('sub_category', 'pricing_charts.sub_category_id', '=', 'sub_category.id')
+            ->join('pack', 'pricing_charts.pack_id', '=', 'pack.id')
+            ->where('category.category_name', MtMix::CATEGORY)
+            ->where(function ($q) {
+                $q->whereNull('pricing_charts.product_name_pattern')->orWhere('pricing_charts.product_name_pattern', '');
+            })
+            ->where('pricing_charts.price', '>', 0)
+            ->orderBy('sub_category.id')
+            ->orderBy('pricing_charts.id')
+            ->get(['sub_category.sub_category_name', 'pack.pack_name', 'pricing_charts.price']);
     }
 
     public function billingProductOptions(Request $request) {
@@ -291,7 +318,8 @@ class DataController extends Controller
                 ->orderBy('price.price_name')
                 ->get();
 
-            // Inhouse products — no stock, flat price, no GST
+            // Inhouse products — no stock, flat price with the GST included in it
+            $inhouseGst = InhouseTax::current()['gst'];
             $inhouse = !$wantInhouse ? collect() : DB::table('inhouse_product')
                 ->join('category', 'inhouse_product.category_id', '=', 'category.id')
                 ->join('sub_category', 'inhouse_product.sub_category_id', '=', 'sub_category.id')
@@ -303,7 +331,7 @@ class DataController extends Controller
                     DB::raw('NULL as avail_qty'),
                     DB::raw('NULL as product_id'),
                     'inhouse_product.product_name',
-                    DB::raw('0 as gst'),
+                    DB::raw((float) $inhouseGst . ' as gst'),
                     'pack.id as pack_id',
                     'pack.pack_name',
                     DB::raw('NULL as price_id'),
@@ -320,27 +348,10 @@ class DataController extends Controller
 
             $data = $regular->concat($inhouse)->values();
 
-            // Admin's inhouse price charts: the billing page builds the category, sub-category
-            // and price choices from them. Entries pointing at a sub-category that no longer
-            // exists are left out.
-            $charts = !$wantInhouse || !Schema::hasTable('pricing_charts') ? collect() : DB::table('pricing_charts')
-                ->join('category', 'pricing_charts.category_id', '=', 'category.id')
-                ->join('pack', 'pricing_charts.pack_id', '=', 'pack.id')
-                ->leftJoin('sub_category', 'pricing_charts.sub_category_id', '=', 'sub_category.id')
-                ->where(function ($q) {
-                    $q->whereNull('pricing_charts.sub_category_id')->orWhereNotNull('sub_category.id');
-                })
-                ->orderBy('pricing_charts.id')
-                ->get([
-                    'pricing_charts.category_id',
-                    'category.category_name',
-                    'sub_category.sub_category_name',
-                    'pack.pack_name',
-                    'pricing_charts.product_name_pattern as pattern',
-                    'pricing_charts.price',
-                ]);
+            // MT-MIX is priced straight from Admin's Mother Tincture chart.
+            $charts = $wantInhouse ? $this->motherTinctureChart() : collect();
 
-            return response()->json(['status' => 200, 'data' => $data, 'charts' => $charts], 200);
+            return response()->json(['status' => 200, 'data' => $data, 'charts' => $charts, 'inhouse_gst' => $inhouseGst], 200);
         } catch (\Throwable $th) {
             throw $th;
         }

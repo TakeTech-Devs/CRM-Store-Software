@@ -494,7 +494,7 @@ class StaffBilling extends Controller
                     DB::rollBack();
                     return response()->json(['status' => 400, 'message' => 'One of the items was not found on this bill.'], 400);
                 }
-                if (!empty($original->inhouse_product_id)) {
+                if (empty($original->productId)) {
                     DB::rollBack();
                     return response()->json(['status' => 400, 'message' => "Inhouse products ({$original->pack}) cannot be edited."], 400);
                 }
@@ -595,6 +595,7 @@ class StaffBilling extends Controller
                     DB::raw('COALESCE(brand.brand_name, "Inhouse") as brand_name')
                 )
                 ->get();
+            $billItems = \App\Support\MtMix::nameLines($billItems);
 
             $doctor = DB::table('doctor')->where('id', '=', $bill->doctor_name)->first();
 

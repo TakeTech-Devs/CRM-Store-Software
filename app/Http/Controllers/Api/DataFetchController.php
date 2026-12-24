@@ -480,6 +480,7 @@ class DataFetchController extends Controller
                 'doctor' => $this->syncDoctorTable(),
                 'inhouse_product' => $this->syncInhouseProducts(),
                 'pricing_charts' => $this->syncPricingCharts(),
+                'inhouse_hsn' => $this->syncInhouseHsn(),
             ];
 
             $summary['store_assign'] = $this->syncStoreAssignments($remoteStore, $storeMetaId);
@@ -583,6 +584,22 @@ class DataFetchController extends Controller
         foreach ($rows->chunk(500) as $chunk) {
             DB::table('pricing_charts')->insert($chunk->map(fn ($row) => (array) $row)->values()->all());
         }
+
+        return $rows->count();
+    }
+
+    // Which HSN code inhouse medicines use, and since when. Replaced whole. Admin may not have
+    // the table yet; the store then keeps using its built-in default.
+    private function syncInhouseHsn(): int
+    {
+        $remote = DB::connection('remote_mysql');
+        if (!Schema::hasTable('inhouse_hsn') || !$remote->getSchemaBuilder()->hasTable('inhouse_hsn')) return 0;
+
+        $rows = $remote->table('inhouse_hsn')->get(['id', 'tax_id', 'applies_from', 'created_at', 'updated_at']);
+        if ($rows->isEmpty()) return 0;
+
+        DB::table('inhouse_hsn')->delete();
+        DB::table('inhouse_hsn')->insert($rows->map(fn ($row) => (array) $row)->all());
 
         return $rows->count();
     }

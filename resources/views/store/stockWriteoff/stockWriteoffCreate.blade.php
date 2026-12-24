@@ -87,7 +87,7 @@ $(document).ready(function () {
     function loadBrands(callback) {
         if (brandsList.length > 0) { callback(brandsList); return; }
         $.get('/billing/brands', function (res) {
-            brandsList = (res.data || []).filter(b => b.id !== 'inhouse');
+            brandsList = (res.data || []).filter(b => b.id !== 'inhouse' && b.id !== 'mtmix');
             callback(brandsList);
         });
     }

@@ -175,6 +175,18 @@
                 'Update Log now shows the newest version at the top.',
             ],
         ],
+        '1.0.17' => [
+            'label' => 'Version Update',
+            'date'  => '2026-12-24',
+            'notes' => [
+                'IMPORTANT: run Sync In once after this update.',
+                'New in the Brand list: Inhouse MT-MIX. The name (MT-MIX 1, MT-MIX 2 ...) fills itself, all Mother Tincture pack sizes are offered, and you only choose the Sub Category.',
+                'Inhouse medicines: Category and Sub Category fill themselves again. Sub Category is chosen only where a pack has more than one.',
+                'All inhouse medicines and MT-MIX now carry 5% GST and their HSN code on new bills.',
+                'GST is now calculated as included in the price, for every medicine, on new bills. The amount the customer pays is not changed.',
+                'The GST report now includes inhouse medicines and MT-MIX.',
+            ],
+        ],
     ];
 @endphp
 
