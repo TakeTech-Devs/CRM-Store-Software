@@ -13,6 +13,7 @@ use App\Models\Supplier;
 use App\Models\Pack;
 use App\Models\Price;
 use App\Models\Doctor;
+use App\Services\SyncOut;
 use Illuminate\Http\Request;
 use DB;
 use Illuminate\Support\Facades\Session;
@@ -493,6 +494,12 @@ class DataFetchController extends Controller
             $this->writeSyncHistory('Succeed', null, 'Sync In');
             DB::commit();
 
+            try {
+                $this->markReceivedOnAdmin($localStore);
+            } catch (\Throwable $e) {
+                \Log::warning('Sync in: transfers not yet marked received on admin: ' . $e->getMessage());
+            }
+
             return response()->json([
                 'status' => 200,
                 'resStatus' => true,
@@ -643,47 +650,6 @@ class DataFetchController extends Controller
                     'updated_at'  => now(),
                 ]);
         }
-    }
-
-    // Write-offs are requests that admin approves or rejects. Push is insert-only,
-    // keyed on writeoff_no: an existing admin row is never updated from the store,
-    // otherwise a re-sync would overwrite admin's decision with the store's stale
-    // 'pending'. Items go up with their header inside one remote transaction so a
-    // half-pushed write-off can't be left behind (it would never be retried).
-    private function pushNewWriteoffs($adminDB): array
-    {
-        $headerCols = $adminDB->getSchemaBuilder()->getColumnListing('stock_writeoff');
-        $itemCols   = $adminDB->getSchemaBuilder()->getColumnListing('stock_writeoff_items');
-
-        $adminNos   = $adminDB->table('stock_writeoff')->pluck('writeoff_no')->all();
-        $newHeaders = DB::table('stock_writeoff')->whereNotIn('writeoff_no', $adminNos)->get();
-
-        $pushedHeaders = 0;
-        $pushedItems   = 0;
-
-        foreach ($newHeaders as $header) {
-            $items = DB::table('stock_writeoff_items')->where('writeoff_id', $header->id)->get();
-
-            $adminDB->transaction(function () use ($adminDB, $header, $items, $headerCols, $itemCols, &$pushedItems) {
-                $headerData = array_intersect_key((array) $header, array_flip($headerCols));
-                unset($headerData['id']);
-                $adminWriteoffId = $adminDB->table('stock_writeoff')->insertGetId($headerData);
-
-                foreach ($items as $item) {
-                    $itemData = array_intersect_key((array) $item, array_flip($itemCols));
-                    unset($itemData['id']);
-                    $itemData['writeoff_id'] = $adminWriteoffId;
-                    $adminDB->table('stock_writeoff_items')->insert($itemData);
-                    $pushedItems++;
-                }
-            });
-
-            $pushedHeaders++;
-        }
-
-        \Log::info("Sync out: pushed {$pushedHeaders} new write-off(s), {$pushedItems} item row(s).");
-
-        return ['stock_writeoff' => $pushedHeaders, 'stock_writeoff_items' => $pushedItems];
     }
 
     // Pull admin's decision on this store's pending write-offs. Approved just records
@@ -1157,15 +1123,30 @@ class DataFetchController extends Controller
                 }
             }
 
-            // Mark as received on admin
-            DB::connection('remote_mysql')->table('stock_transfer')
-                ->where('id', $transfer->id)
-                ->update(['status' => 'received', 'received_at' => now(), 'updated_at' => now()]);
-
             $applied++;
         }
 
         return $applied;
+    }
+
+    // Admin is told only once the stock is saved here: if Sync In fails and rolls back, the
+    // transfer stays pending and comes again. A missed update is retried on the next Sync In.
+    private function markReceivedOnAdmin(?object $localStore): void
+    {
+        if (!$localStore) return;
+
+        $received = DB::table('stock_transfer')
+            ->where('to_store_id', $localStore->id)
+            ->where('status', 'received')
+            ->pluck('transfer_no');
+
+        if ($received->isEmpty()) return;
+
+        DB::connection('remote_mysql')->table('stock_transfer')
+            ->where('to_store_id', $localStore->id)
+            ->where('status', 'pending')
+            ->whereIn('transfer_no', $received)
+            ->update(['status' => 'received', 'received_at' => now(), 'updated_at' => now()]);
     }
 
     // A table's columns can't change while one sync request runs, but this is called
@@ -1214,7 +1195,7 @@ class DataFetchController extends Controller
         return collect($tables)->pluck($tableKey)->toArray();
     }
 
-    private function pushStaffToAdmin($adminDB): int
+    private function pushStaffToAdmin($adminDB, SyncOut $syncOut): int
     {
         if (!$adminDB->getSchemaBuilder()->hasTable('staff')) return 0;
 
@@ -1224,16 +1205,16 @@ class DataFetchController extends Controller
         foreach ($localStaff as $staff) {
             $payload = array_intersect_key((array) $staff, array_flip($adminColumns));
             unset($payload['id']); // never overwrite admin's PK
-            $adminDB->table('staff')->updateOrInsert(
+            $syncOut->attempt("staff {$staff->stf_id}", fn () => $adminDB->table('staff')->updateOrInsert(
                 ['store_id' => $staff->store_id, 'phone' => $staff->phone],
                 $payload
-            );
+            ));
         }
 
         return $localStaff->count();
     }
 
-    private function pushCustomersToAdmin($adminDB): int
+    private function pushCustomersToAdmin($adminDB, SyncOut $syncOut): int
     {
         if (!$adminDB->getSchemaBuilder()->hasTable('customer')) return 0;
 
@@ -1243,34 +1224,41 @@ class DataFetchController extends Controller
         foreach ($localCustomers as $customer) {
             $payload = array_intersect_key((array) $customer, array_flip($adminColumns));
             unset($payload['id']); // never overwrite admin's PK
-            $adminDB->table('customer')->updateOrInsert(
+            $syncOut->attempt("customer {$customer->cus_id}", fn () => $adminDB->table('customer')->updateOrInsert(
                 ['store_id' => $customer->store_id, 'phone' => $customer->phone],
                 $payload
-            );
+            ));
         }
 
         return $localCustomers->count();
     }
 
-    private function pushDoctorsToAdmin($adminDB): int
+    private function pushDoctorsToAdmin($adminDB, SyncOut $syncOut): int
     {
         if (!$adminDB->getSchemaBuilder()->hasTable('doctor')) return 0;
 
         $adminColumns = $adminDB->getSchemaBuilder()->getColumnListing('doctor');
-        // Only doctors created at this store (via the Add Doctor modal) get pushed —
-        // rows with no store_id are admin-authoritative/global and never originated here.
-        $localDoctors = DB::table('doctor')->whereNotNull('store_id')->get();
+        // Only this store's own doctors. Sync In also brings other stores' doctors down, and sending
+        // those back would overwrite Admin's rows with this PC's copy.
+        $storeIds     = DB::table('store')->pluck('id');
+        $localDoctors = DB::table('doctor')->whereIn('store_id', $storeIds)->get();
+        $onAdmin      = $adminDB->table('doctor')->whereIn('store_id', $storeIds)->get(['store_id', 'phone'])
+            ->map(fn ($doctor) => $doctor->store_id . '|' . trim($doctor->phone))
+            ->flip();
 
+        $added = 0;
         foreach ($localDoctors as $doctor) {
+            // Added once. The store panel can't edit a doctor, so from then on Admin's row wins.
+            if ($onAdmin->has($doctor->store_id . '|' . trim($doctor->phone))) continue;
+
             $payload = array_intersect_key((array) $doctor, array_flip($adminColumns));
             unset($payload['id']); // never overwrite admin's PK
-            $adminDB->table('doctor')->updateOrInsert(
-                ['store_id' => $doctor->store_id, 'phone' => $doctor->phone],
-                $payload
-            );
+            if ($syncOut->attempt("doctor {$doctor->name}", fn () => $adminDB->table('doctor')->insert($payload))) {
+                $added++;
+            }
         }
 
-        return $localDoctors->count();
+        return $added;
     }
 
     public function sendDataToAdminDatabase(Request $request, $storeId)
@@ -1283,171 +1271,40 @@ class DataFetchController extends Controller
             $adminDB = DB::connection('remote_mysql');
             $adminDB->statement('SET FOREIGN_KEY_CHECKS=0');
 
+            $syncOut = new SyncOut($adminDB);
+
             // Push customers, staff, and doctors first - billing references them on admin.
-            $summary['customer'] = $this->pushCustomersToAdmin($adminDB);
-            $summary['staff']    = $this->pushStaffToAdmin($adminDB);
-            $summary['doctor']   = $this->pushDoctorsToAdmin($adminDB);
+            $summary['customer'] = $this->pushCustomersToAdmin($adminDB, $syncOut);
+            $summary['staff']    = $this->pushStaffToAdmin($adminDB, $syncOut);
+            $summary['doctor']   = $this->pushDoctorsToAdmin($adminDB, $syncOut);
 
-            // Only billing tables are sent to admin - everything else is admin's source of truth.
-            // Parent must come before child to satisfy foreign key constraints on upsert.
-            $billingTables = [
-                'customer_billing',
-                'customer_product_billing',
-                'staff_billing',
-                'staff_product_billing',
-                'credit_note_customer',
-                'credit_note_customer_items',
-                'credit_note_staff',
-                'credit_note_staff_items',
-                'stock_transfer',
-                'stock_transfer_items',
-                'stock_writeoff',
-                'stock_writeoff_items',
-            ];
+            // Bills, credit notes, transfers, write-offs and stock. Everything else is admin's source of truth.
+            $summary += $syncOut->run($storeId);
 
-            $summary = [];
-
-            foreach ($billingTables as $table) {
-                if (!Schema::hasTable($table)) continue;
-                if (!$adminDB->getSchemaBuilder()->hasTable($table)) continue;
-
-                // Write-offs are requests admin reviews, so they're pushed insert-only
-                // (see pushNewWriteoffs) instead of through the updated_at watermark.
-                if ($table === 'stock_writeoff') {
-                    $summary = array_merge($summary, $this->pushNewWriteoffs($adminDB));
-                    continue;
+            $problems = [];
+            foreach (['number already used on admin' => $syncOut->conflicts, 'refused by admin' => $syncOut->failed] as $why => $records) {
+                if ($records) {
+                    $more = count($records) > 10 ? ' and ' . (count($records) - 10) . ' more' : '';
+                    $problems[] = "{$why}: " . implode(', ', array_slice($records, 0, 10)) . $more;
                 }
-                if ($table === 'stock_writeoff_items') {
-                    continue; // pushed together with its header
-                }
+            }
 
-                $adminColumns = $adminDB->getSchemaBuilder()->getColumnListing($table);
-                $lastSyncedAt = $adminDB->table($table)->max('updated_at') ?? '1970-01-01 00:00:00';
-                $adminTransferNos = $adminDB->table('stock_transfer')->pluck('transfer_no')->toArray();
-                $adminIds    = $adminDB->table($table)->pluck('id')->toArray();
-                $updatedRows = DB::table($table)->where('updated_at', '>', $lastSyncedAt)->get();
-                $missingRows = DB::table($table)->whereNotIn('id', $adminIds)->get();
-                $newRows     = $updatedRows->merge($missingRows)->unique('id');
-
-                if ($newRows->isEmpty()) {
-                    $summary[$table] = 0;
-                    continue;
-                }
-
-                if ($table === 'stock_transfer') {
-                    // Use transfer_no as the business key — local id and admin id diverge.
-                    foreach ($newRows as $row) {
-                        $data = array_intersect_key((array) $row, array_flip($adminColumns));
-                        unset($data['id']);
-                        $adminDB->table('stock_transfer')->updateOrInsert(
-                            ['transfer_no' => $row->transfer_no],
-                            $data
-                        );
-                    }
-                    $summary[$table] = $newRows->count();
-
-                } elseif ($table === 'credit_note_customer' || $table === 'credit_note_staff') {
-                    // Use credit_note_no as the business key — local id and admin id diverge.
-                    foreach ($newRows as $row) {
-                        $data = array_intersect_key((array) $row, array_flip($adminColumns));
-                        unset($data['id']);
-                        $adminDB->table($table)->updateOrInsert(
-                            ['credit_note_no' => $row->credit_note_no],
-                            $data
-                        );
-                    }
-                    $summary[$table] = $newRows->count();
-
-                } elseif ($table === 'credit_note_customer_items' || $table === 'credit_note_staff_items') {
-                    // Build local_id -> admin_id map via the parent's credit_note_no
-                    $headerTable = $table === 'credit_note_customer_items' ? 'credit_note_customer' : 'credit_note_staff';
-                    $localCreditNotes = DB::table($headerTable)->get()->keyBy('id');
-                    $creditNoteIdMap  = [];
-                    foreach ($localCreditNotes as $localId => $cn) {
-                        $adminCreditNote = $adminDB->table($headerTable)
-                            ->where('credit_note_no', $cn->credit_note_no)
-                            ->first();
-                        if ($adminCreditNote) {
-                            $creditNoteIdMap[$localId] = $adminCreditNote->id;
-                        }
-                    }
-
-                    $pushed = 0;
-                    foreach ($newRows as $item) {
-                        $adminCreditNoteId = $creditNoteIdMap[$item->credit_note_id] ?? null;
-                        if (!$adminCreditNoteId) continue;
-
-                        $data = array_intersect_key((array) $item, array_flip($adminColumns));
-                        unset($data['id']);
-                        $data['credit_note_id'] = $adminCreditNoteId;
-
-                        $adminDB->table($table)->updateOrInsert(
-                            ['credit_note_id' => $adminCreditNoteId, 'source_item_id' => $item->source_item_id],
-                            $data
-                        );
-                        $pushed++;
-                    }
-                    $summary[$table] = $pushed;
-
-                } elseif ($table === 'stock_transfer_items') {
-                    // Build local_id -> admin_id map via transfer_no
-                    $localTransfers = DB::table('stock_transfer')->get()->keyBy('id');
-                    $transferIdMap  = [];
-                    foreach ($localTransfers as $localId => $lt) {
-                        $adminTransfer = $adminDB->table('stock_transfer')
-                            ->where('transfer_no', $lt->transfer_no)
-                            ->first();
-                        if ($adminTransfer) {
-                            $transferIdMap[$localId] = $adminTransfer->id;
-                        }
-                    }
-
-                    $pushed = 0;
-                    foreach ($newRows as $item) {
-                        $adminTransferId = $transferIdMap[$item->transfer_id] ?? null;
-                        if (!$adminTransferId) continue;
-
-                        $data = array_intersect_key((array) $item, array_flip($adminColumns));
-                        unset($data['id']);
-                        $data['transfer_id'] = $adminTransferId;
-
-                        // purchase_request_id + price_id are part of the key because a transfer
-                        // qty can be FIFO-split across several batches of the same product/pack;
-                        // without them those rows collapse into one and admin sees a smaller qty.
-                        $adminDB->table('stock_transfer_items')->updateOrInsert(
-                            [
-                                'transfer_id'         => $adminTransferId,
-                                'purchase_request_id' => $item->purchase_request_id,
-                                'product_id'          => $item->product_id,
-                                'pack_id'             => $item->pack_id,
-                                'price_id'            => $item->price_id,
-                            ],
-                            $data
-                        );
-                        $pushed++;
-                    }
-                    $summary[$table] = $pushed;
-
-                } else {
-                    $dataArray = $newRows->map(function ($row) use ($adminColumns) {
-                        return array_intersect_key((array) $row, array_flip($adminColumns));
-                    })->toArray();
-
-                    $updateColumns = array_values(array_filter(array_keys($dataArray[0]), function ($k) { return $k !== 'id'; }));
-                    $adminDB->table($table)->upsert($dataArray, ['id'], $updateColumns);
-                    $summary[$table] = count($dataArray);
-                }
-
-                \Log::info('Sync out: pushed ' . $table . ' - ' . $summary[$table] . ' record(s).');
+            $message = 'Sync out completed successfully.';
+            $note = null;
+            if ($problems) {
+                $note = 'NOT sent, ' . implode('; ', $problems);
+                $message = "Some records were {$note}. Everything else was sent. Please tell head office.";
+                \Log::warning('Sync out: ' . $note);
             }
 
             $adminDB->statement('SET FOREIGN_KEY_CHECKS=1');
-            $this->writeSyncHistory('Succeed', null, 'Sync Out');
+            $this->writeSyncHistory($note ? 'Incomplete' : 'Succeed', $note, 'Sync Out');
             DB::commit();
 
+            // Every screen, and Logout, shows the message only when success is false.
             return response()->json([
-                'success' => true,
-                'message' => 'Sync out completed successfully.',
+                'success' => !$problems,
+                'message' => $message,
                 'summary' => $summary,
             ]);
         } catch (\Exception $e) {
