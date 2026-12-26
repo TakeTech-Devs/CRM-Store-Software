@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use DB;
+use App\Support\DocumentNumber;
 
 class ReturnController extends Controller
 {
@@ -50,20 +51,10 @@ class ReturnController extends Controller
 
     private function generateCreditNoteNumber(int $storeId, string $billingType, string $creditTable): string
     {
-        $yy = date('y');
-        $mm = date('m');
         $prefix = $billingType === 'staff' ? 'S' : 'C';
         $storeCode = $prefix . str_pad($storeId, 3, '0', STR_PAD_LEFT);
 
-        $count = DB::table($creditTable)
-            ->where('store_id', $storeId)
-            ->where('return_date', '>=', now()->startOfMonth()->toDateString())
-            ->where('return_date', '<', now()->startOfMonth()->addMonth()->toDateString())
-            ->count();
-
-        $sequence = str_pad($count + 1, 3, '0', STR_PAD_LEFT);
-
-        return '#CRN' . $storeCode . $yy . $mm . $sequence;
+        return DocumentNumber::next($creditTable, 'credit_note_no', '#CRN' . $storeCode . date('ym'));
     }
 
     public function getEligibleBills(Request $request)

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use DB;
+use App\Support\DocumentNumber;
 
 class StockTransferController extends Controller
 {
@@ -144,19 +145,9 @@ class StockTransferController extends Controller
 
     private function generateTransferNumber(int $fromStoreId): string
     {
-        $yy        = date('y');
-        $mm        = date('m');
         $storeCode = 'S' . str_pad($fromStoreId, 3, '0', STR_PAD_LEFT);
 
-        $count = DB::table('stock_transfer')
-            ->where('from_store_id', $fromStoreId)
-            ->where('transfer_date', '>=', now()->startOfMonth()->toDateString())
-            ->where('transfer_date', '<', now()->startOfMonth()->addMonth()->toDateString())
-            ->count();
-
-        $sequence = str_pad($count + 1, 3, '0', STR_PAD_LEFT);
-
-        return '#TRF' . $storeCode . $yy . $mm . $sequence;
+        return DocumentNumber::next('stock_transfer', 'transfer_no', '#TRF' . $storeCode . date('ym'));
     }
 
     public function listTransfers(Request $request)

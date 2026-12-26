@@ -437,6 +437,9 @@ class DataFetchController extends Controller
         @set_time_limit(0);
 
         try {
+            // created_at is part of a record's identity (see SyncOut); read it in Admin's UTC.
+            DB::connection('remote_mysql')->statement("SET time_zone = '+00:00'");
+
             $storeMetaId = session('storeId') ?: $storeId;
 
             if (!$storeMetaId) {
@@ -630,20 +633,25 @@ class DataFetchController extends Controller
         $pendingLocal = DB::table('stock_transfer')
             ->where('from_store_id', $localStore->id)
             ->where('status', 'pending')
-            ->pluck('transfer_no');
+            ->get(['id', 'transfer_no', 'created_at'])
+            ->keyBy('transfer_no');
 
         if ($pendingLocal->isEmpty()) return;
 
         // Check which ones are now received on admin
         $receivedOnAdmin = DB::connection('remote_mysql')
             ->table('stock_transfer')
-            ->whereIn('transfer_no', $pendingLocal)
+            ->whereIn('transfer_no', $pendingLocal->keys()->all())
             ->where('status', 'received')
-            ->get(['transfer_no', 'received_at']);
+            ->get(['transfer_no', 'created_at', 'received_at']);
 
         foreach ($receivedOnAdmin as $adminTransfer) {
+            // A number alone can belong to another transfer, sent before this PC was reset.
+            $local = $pendingLocal->get($adminTransfer->transfer_no);
+            if (!$local || (string) $local->created_at !== (string) $adminTransfer->created_at) continue;
+
             DB::table('stock_transfer')
-                ->where('transfer_no', $adminTransfer->transfer_no)
+                ->where('id', $local->id)
                 ->update([
                     'status'      => 'received',
                     'received_at' => $adminTransfer->received_at,
@@ -679,6 +687,7 @@ class DataFetchController extends Controller
         foreach ($decided as $adminRow) {
             $local = DB::table('stock_writeoff')->where('writeoff_no', $adminRow->writeoff_no)->first();
             if (!$local || $local->status !== 'pending') continue;
+            if ((string) $local->created_at !== (string) $adminRow->created_at) continue;
 
             $decidedAt = $adminRow->decided_at ?? now();
 
@@ -1135,17 +1144,25 @@ class DataFetchController extends Controller
     {
         if (!$localStore) return;
 
-        $received = DB::table('stock_transfer')
-            ->where('to_store_id', $localStore->id)
-            ->where('status', 'received')
-            ->pluck('transfer_no');
-
-        if ($received->isEmpty()) return;
-
-        DB::connection('remote_mysql')->table('stock_transfer')
+        $pending = DB::connection('remote_mysql')->table('stock_transfer')
             ->where('to_store_id', $localStore->id)
             ->where('status', 'pending')
-            ->whereIn('transfer_no', $received)
+            ->get(['id', 'transfer_no', 'created_at']);
+
+        if ($pending->isEmpty()) return;
+
+        $saved = DB::table('stock_transfer')
+            ->where('to_store_id', $localStore->id)
+            ->where('status', 'received')
+            ->whereIn('transfer_no', $pending->pluck('transfer_no')->all())
+            ->pluck('created_at', 'transfer_no');
+
+        $arrived = $pending->filter(fn ($transfer) => (string) $saved->get($transfer->transfer_no) === (string) $transfer->created_at);
+
+        if ($arrived->isEmpty()) return;
+
+        DB::connection('remote_mysql')->table('stock_transfer')
+            ->whereIn('id', $arrived->pluck('id')->all())
             ->update(['status' => 'received', 'received_at' => now(), 'updated_at' => now()]);
     }
 

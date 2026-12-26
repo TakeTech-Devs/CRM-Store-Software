@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use DB;
+use App\Support\DocumentNumber;
 
 class StockWriteoffController extends Controller
 {
@@ -139,19 +140,9 @@ class StockWriteoffController extends Controller
 
     private function generateWriteoffNumber(int $storeId): string
     {
-        $yy        = date('y');
-        $mm        = date('m');
         $storeCode = 'S' . str_pad($storeId, 3, '0', STR_PAD_LEFT);
 
-        $count = DB::table('stock_writeoff')
-            ->where('store_id', $storeId)
-            ->where('writeoff_date', '>=', now()->startOfMonth()->toDateString())
-            ->where('writeoff_date', '<', now()->startOfMonth()->addMonth()->toDateString())
-            ->count();
-
-        $sequence = str_pad($count + 1, 3, '0', STR_PAD_LEFT);
-
-        return '#WOF' . $storeCode . $yy . $mm . $sequence;
+        return DocumentNumber::next('stock_writeoff', 'writeoff_no', '#WOF' . $storeCode . date('ym'));
     }
 
     public function listWriteoffs(Request $request)

@@ -175,6 +175,14 @@
                 'Update Log now shows the newest version at the top.',
             ],
         ],
+        '1.0.18' => [
+            'label' => 'Version Update',
+            'date'  => '2026-12-26',
+            'notes' => [
+                'Stock transfers, write-offs and returns now continue their numbers from head office records, so a reset or replaced PC does not use a number again.',
+                'Sync In no longer shows a transfer as received, or a write-off as approved or rejected, because of another record with the same number.',
+            ],
+        ],
         '1.0.17' => [
             'label' => 'Version Update',
             'date'  => '2026-12-24',
